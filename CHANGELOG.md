@@ -2,6 +2,12 @@
 
 All notable changes to **Reactor Architect** are documented in this file.
 
+## [Unreleased] - Cherenkov Lab Visual Grade
+### Changed
+- **Environment & Lighting Grade (`PowerPlantWorld`)**: Deepened the sky to a dusk-teal gradient, enabled Compatibility glow so the existing emissive Cherenkov pool, floor guides, beacons and console screens actually bloom, added gentle depth fog and a mild contrast/saturation adjustment, and raised key-light energy and tonemap exposure so the hall reads warm against cool ambient instead of flat grey-blue.
+- **Harmonised Zone Palette**: Desaturated the four floor zone pads into one teal-slate family (fuel storage / handling / reactor hall / control room keep distinct hues) so the floor no longer reads as debug-coloured zones.
+- **Anti-Aliasing**: Enabled 4× MSAA (`rendering/anti_aliasing/quality/msaa_3d=2`, WebGL 2.0 compatible) and matched the default clear colour to the new sky, removing jagged low-poly edges and the pale flash before the scene loads.
+
 ## [1.1.0] - 2026-12-13 (Unlimited Fuel, Bold High-Contrast Typography, Visual Overhaul & Shareable Web Edition)
 ### Added & Changed
 - **Unlimited Fuel Assembly Supply**: Removed all fixed stock limits (`20/20`, `16/16`, etc.) in `FuelInventory.gd`, dynamically minting and recycling unique `ASM-<TYPE>-<NNN>` IDs so players can load 100% of the 37-slot NuScale core with any single fuel type.

@@ -78,17 +78,32 @@ func _build_environment_and_lights() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.32, 0.56, 0.82, 1.0)
-	sky_mat.sky_horizon_color = Color(0.68, 0.80, 0.90, 1.0)
-	sky_mat.ground_horizon_color = Color(0.52, 0.59, 0.67, 1.0)
-	sky_mat.ground_bottom_color = Color(0.36, 0.42, 0.49, 1.0)
+	sky_mat.sky_top_color = Color(0.10, 0.26, 0.44, 1.0)
+	sky_mat.sky_horizon_color = Color(0.38, 0.58, 0.72, 1.0)
+	sky_mat.ground_horizon_color = Color(0.24, 0.34, 0.42, 1.0)
+	sky_mat.ground_bottom_color = Color(0.10, 0.16, 0.22, 1.0)
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.58, 0.66, 0.76, 1.0)
-	env.ambient_light_energy = 0.30
+	env.ambient_light_color = Color(0.42, 0.56, 0.70, 1.0)
+	env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.80
+	env.tonemap_exposure = 0.94
+	# Cherenkov-lab grade: emissive pool / guides / beacons actually bloom
+	# (Compatibility uses its simplified glow; levels/strength are unavailable there).
+	env.glow_enabled = true
+	env.glow_intensity = 0.85
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 0.82
+	# Gentle depth haze so the far wall recedes instead of reading as a flat backdrop.
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.30, 0.44, 0.56, 1.0)
+	env.fog_density = 0.006
+	env.fog_sky_affect = 0.35
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.02
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 1.14
 	world_env.environment = env
 	add_child(world_env)
 
@@ -96,7 +111,7 @@ func _build_environment_and_lights() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.name = "KeySunLight"
 	sun.light_color = Color(1.0, 0.96, 0.90, 1.0)
-	sun.light_energy = 0.58
+	sun.light_energy = 0.74
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 34.0
@@ -107,7 +122,7 @@ func _build_environment_and_lights() -> void:
 	var fill := DirectionalLight3D.new()
 	fill.name = "RimFillLight"
 	fill.light_color = Color(0.68, 0.82, 0.98, 1.0)
-	fill.light_energy = 0.16
+	fill.light_energy = 0.22
 	fill.shadow_enabled = false
 	fill.rotation_degrees = Vector3(-30.0, 144.0, 0.0)
 	add_child(fill)
@@ -116,7 +131,7 @@ func _build_environment_and_lights() -> void:
 	var pool_light := OmniLight3D.new()
 	pool_light.name = "PoolUnderwaterAccent"
 	pool_light.light_color = Color(0.16, 0.72, 0.96, 1.0)
-	pool_light.light_energy = 0.75
+	pool_light.light_energy = 0.95
 	pool_light.omni_range = 5.4
 	pool_light.shadow_enabled = false
 	pool_light.position = Vector3(3.2, 0.42, 0.0)
@@ -163,10 +178,10 @@ func _build_floor_and_zones() -> void:
 	floor_body.add_child(floor_mesh_inst)
 
 	# Grounded industrial epoxy zone pads (rich contrast, zero highlight washout)
-	_add_tiled_pad(Vector3(-9.2, 0.015, 0.0), Vector3(6.2, 0.03, 14.8), Color(0.32, 0.50, 0.43, 1.0), Vector3(4, 9, 1))
-	_add_tiled_pad(Vector3(-3.8, 0.015, 0.0), Vector3(4.2, 0.03, 14.8), Color(0.55, 0.48, 0.35, 1.0), Vector3(3, 9, 1))
-	_add_tiled_pad(Vector3(3.2, 0.015, 0.0), Vector3(9.4, 0.03, 14.8), Color(0.35, 0.46, 0.57, 1.0), Vector3(6, 9, 1))
-	_add_tiled_pad(Vector3(10.2, 0.015, -5.5), Vector3(5.2, 0.03, 6.4), Color(0.37, 0.41, 0.55, 1.0), Vector3(4, 4, 1))
+	_add_tiled_pad(Vector3(-9.2, 0.015, 0.0), Vector3(6.2, 0.03, 14.8), Color(0.24, 0.40, 0.38, 1.0), Vector3(4, 9, 1))
+	_add_tiled_pad(Vector3(-3.8, 0.015, 0.0), Vector3(4.2, 0.03, 14.8), Color(0.42, 0.38, 0.29, 1.0), Vector3(3, 9, 1))
+	_add_tiled_pad(Vector3(3.2, 0.015, 0.0), Vector3(9.4, 0.03, 14.8), Color(0.25, 0.37, 0.48, 1.0), Vector3(6, 9, 1))
+	_add_tiled_pad(Vector3(10.2, 0.015, -5.5), Vector3(5.2, 0.03, 6.4), Color(0.28, 0.33, 0.46, 1.0), Vector3(4, 4, 1))
 
 	# Recessed metallic trim borders framing zones
 	var trim_mat := _make_mat(Color(0.22, 0.27, 0.33, 1.0), 0.45, 0.4)
@@ -186,7 +201,7 @@ func _build_floor_and_zones() -> void:
 	guide_mat.albedo_color = Color(0.18, 0.76, 0.96, 1.0)
 	guide_mat.emission_enabled = true
 	guide_mat.emission = Color(0.12, 0.64, 0.88, 1.0)
-	guide_mat.emission_energy_multiplier = 0.45
+	guide_mat.emission_energy_multiplier = 1.25
 	for gx: float in [-7.2, -5.0, -2.8, -0.7]:
 		_add_visual_box(Vector3(gx, 0.028, 0.0), Vector3(0.46, 0.016, 0.14), guide_mat, false)
 	for gz: float in [-1.4, -3.0, -4.5]:
@@ -218,7 +233,7 @@ func _build_perimeter_walls_and_windows() -> void:
 	window_mat.albedo_color = Color(0.66, 0.86, 0.98, 1.0)
 	window_mat.emission_enabled = true
 	window_mat.emission = Color(0.54, 0.78, 0.96, 1.0)
-	window_mat.emission_energy_multiplier = 0.42
+	window_mat.emission_energy_multiplier = 0.85
 
 	# North & West paneled cleanroom walls + top cornice beams
 	_add_static_box(Vector3(0.0, 2.5, -9.8), Vector3(28.0, 5.0, 0.4), north_wall_mat)
