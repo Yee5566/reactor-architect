@@ -50,7 +50,7 @@ HUD_POWER,相對功率,Rel. Power
 HUD_CORE_FILLED,爐心已裝載,Core Loaded
 HUD_CARRYING,目前攜帶,Carrying
 HUD_CARRYING_NONE,無（空手）,None (Empty Hands)
-HUD_CONTROLS_HINT,"WASD 移動 | Shift 跑步 | E 拿取/進爐心 | F 放置 | Q 退出爐心 | V 剖面 | Tab 爐心視角 | 右鍵旋轉","WASD Move | Shift Run | E Pick/Core | F Place | Q Exit Core | V View | Tab Core View | RMB Orbit"
+HUD_CONTROLS_HINT,"WASD 移動 | E 拿取(Shift+E 一次5束) | F 放置/歸還 | Q 退出爐心 | 左鍵拖曳連續裝載 | 右鍵旋轉","WASD Move | E Pick(Shift+E x5) | F Place/Return | Q Exit Core | LMB Drag Paint | RMB Orbit"
 BTN_ANALYZE,爐心分析,Analyze
 BTN_CORE_VIEW,爐心視角,Core View
 BTN_INVENTORY,燃料庫存,Fuel Inventory
@@ -62,14 +62,14 @@ BTN_SHUTDOWN_DONE,返回裝載狀態,Return to Refuel
 BTN_SWITCH_CORE,切換爐心,Switch Core
 BTN_LANG,EN / 繁中,繁中 / EN
 BTN_CLEAR_CORE,清空爐心,Clear Core
-PROMPT_CORE_VIEW_EXIT,[Q] 退出爐心擺放模式 | 左鍵點擊空格裝載 | 右鍵旋轉視角,[Q] Exit Core Loading Mode | Left-Click empty slot to load | RMB Orbit
-PROMPT_PICKUP_FUEL,[E] 拿取 %s,[E] Pick up %s
-PROMPT_RETURN_FUEL,[F] 歸還 %s 至儲存架,[F] Return %s to storage rack
-PROMPT_PLACE_SLOT,[F] 裝載 %s 至格位 %s,[F] Load %s into slot %s
+PROMPT_CORE_VIEW_EXIT,[Q] 退出爐心擺放模式 | 左鍵點擊或拖曳空格連續裝載 | 右鍵旋轉視角,[Q] Exit Core Loading Mode | Click or Drag empty slots to load | RMB Orbit
+PROMPT_PICKUP_FUEL,"[E] 拿取 1 束 %s | [Shift+E] 一次拿取 5 束","[E] Take 1x %s | [Shift+E] Take 5x"
+PROMPT_RETURN_FUEL,"[F] 歸還 1 束 %s | [Shift+F] 全部歸還（%d 束）","[F] Return 1x %s | [Shift+F] Return All (%d)"
+PROMPT_PLACE_SLOT,[F / 左鍵] 裝載 %s 至格位 %s（手中剩餘 %d 束）,[F / LMB] Load %s into %s (%d in hand)
 PROMPT_UNLOAD_SLOT,[E] 從格位 %s 卸載 %s,[E] Unload %s from slot %s
 PROMPT_OPEN_CONSOLE,[E] 操作反應器控制與起爐終端,[E] Operate Reactor Control & Startup Terminal
-PROMPT_SLOT_OCCUPIED,格位 %s 已有燃料（請先空手按 [E] 卸載）,Slot %s is occupied (empty hands + [E] to unload)
-PROMPT_CARRY_FULL,"雙手已攜帶燃料束，請先放置或歸還儲存架","Already carrying an assembly — place or return it first"
+PROMPT_SLOT_OCCUPIED,格位 %s 已有燃料（按 [E] 可卸載至手中）,Slot %s is occupied (press [E] to unload)
+PROMPT_CARRY_FULL,"手中攜帶已達上限（%d 束），請先裝載至爐心或全部歸還！","Carry limit reached (%d assemblies) — load into core or return first!"
 MSG_CANNOT_REFUEL_STATE,反應器運轉中已鎖定爐心！請先停機 (SCRAM) 後再調整燃料。,Core is locked while operating! Trigger SCRAM / Shutdown before refueling.
 MSG_NO_FUEL_IN_STOCK,此類型燃料庫存已用完！,No remaining inventory for this fuel type!
 MSG_STAGE2_PREVIEW,"已完成爐心分析（版本 #%d，已裝載 %d/%d 格位，空格以水慢化劑計算）：k-eff = %.3f，PPF = %s","Core analysis complete (Rev #%d, Loaded %d/%d slots, empty = water moderator): k-eff = %.3f, PPF = %s"

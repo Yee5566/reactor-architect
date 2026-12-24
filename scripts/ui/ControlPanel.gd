@@ -32,6 +32,7 @@ var _btn_startup: Button
 var _btn_scram: Button
 var _btn_cooldown_done: Button
 var _syncing_sliders: bool = false
+var _btn_style_cache: Dictionary = {} ## Color html -> Dictionary {normal, hover, pressed}
 
 
 func _ready() -> void:
@@ -264,31 +265,36 @@ func _make_button(text: String, cb: Callable, base_bg: Color = Color(0.14, 0.22,
 	btn.add_theme_font_size_override("font_size", 13)
 	btn.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0))
 
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = base_bg
-	normal.corner_radius_top_left = 6
-	normal.corner_radius_top_right = 6
-	normal.corner_radius_bottom_left = 6
-	normal.corner_radius_bottom_right = 6
-	normal.border_width_left = 1
-	normal.border_width_right = 1
-	normal.border_width_top = 1
-	normal.border_width_bottom = 2
-	normal.border_color = base_bg.lightened(0.28)
-	normal.content_margin_left = 10
-	normal.content_margin_right = 10
-	normal.content_margin_top = 6
-	normal.content_margin_bottom = 6
+	var key := base_bg.to_html()
+	if not _btn_style_cache.has(key):
+		var normal := StyleBoxFlat.new()
+		normal.bg_color = base_bg
+		normal.corner_radius_top_left = 6
+		normal.corner_radius_top_right = 6
+		normal.corner_radius_bottom_left = 6
+		normal.corner_radius_bottom_right = 6
+		normal.border_width_left = 1
+		normal.border_width_right = 1
+		normal.border_width_top = 1
+		normal.border_width_bottom = 2
+		normal.border_color = base_bg.lightened(0.28)
+		normal.content_margin_left = 10
+		normal.content_margin_right = 10
+		normal.content_margin_top = 6
+		normal.content_margin_bottom = 6
 
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = base_bg.lightened(0.14)
-	hover.border_color = base_bg.lightened(0.45)
+		var hover := normal.duplicate() as StyleBoxFlat
+		hover.bg_color = base_bg.lightened(0.14)
+		hover.border_color = base_bg.lightened(0.45)
 
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = base_bg.darkened(0.12)
+		var pressed := normal.duplicate() as StyleBoxFlat
+		pressed.bg_color = base_bg.darkened(0.12)
 
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
+		_btn_style_cache[key] = {"normal": normal, "hover": hover, "pressed": pressed}
+
+	var styles: Dictionary = _btn_style_cache[key]
+	btn.add_theme_stylebox_override("normal", styles["normal"])
+	btn.add_theme_stylebox_override("hover", styles["hover"])
+	btn.add_theme_stylebox_override("pressed", styles["pressed"])
 	btn.pressed.connect(cb)
 	return btn

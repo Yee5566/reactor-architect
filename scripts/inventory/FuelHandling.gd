@@ -1,88 +1,150 @@
 class_name FuelHandling
 extends Node
-## Manages player fuel pick-up, carrying, core loading, unloading, and storage return.
-## Strictly enforces single-carry limit, unique Assembly IDs, valid slots, and reactor state locks.
+## Manages player multi-assembly fuel pick-up, batch carrying (up to MAX_CARRY_CAPACITY = 37),
+## rapid continuous core loading, unloading, and batch storage return with strict Assembly ID invariants.
 
 signal carried_changed(record: FuelAssemblyRecord)
 signal action_feedback(message_key: String, args: Array)
 
+const MAX_CARRY_CAPACITY: int = 37
+const MAX_VISUAL_CARRY_BUNDLES: int = 6
+
 var reactor_controller: ReactorController
 var player_controller: PlayerController
 
-var carried_record: FuelAssemblyRecord = null
-var _carried_visual: FuelAssembly = null
+var carried_records: Array[FuelAssemblyRecord] = []
+var _carried_visuals: Array[FuelAssembly] = []
+
+## Active (top-of-stack) carried fuel record for backward compatibility and next-to-place reference.
+var carried_record: FuelAssemblyRecord:
+	get:
+		return carried_records[-1] if not carried_records.is_empty() else null
 
 
 func setup(p_reactor_controller: ReactorController, p_player: PlayerController = null) -> void:
 	reactor_controller = p_reactor_controller
 	player_controller = p_player
-	_clear_carried_visual()
-	carried_record = null
+	_clear_carried_visuals()
+	carried_records.clear()
 	if player_controller != null:
 		player_controller.is_carrying_fuel = false
 	carried_changed.emit(null)
 
 
 func is_carrying() -> bool:
-	return carried_record != null
+	return not carried_records.is_empty()
+
+
+func get_carried_count() -> int:
+	return carried_records.size()
+
+
+func get_remaining_capacity() -> int:
+	return maxi(0, MAX_CARRY_CAPACITY - carried_records.size())
+
+
+func get_carried_records() -> Array[FuelAssemblyRecord]:
+	return carried_records.duplicate()
+
+
+func get_carried_count_for_type(fuel_type_id: StringName) -> int:
+	var c: int = 0
+	for rec in carried_records:
+		if rec.fuel_type_id == fuel_type_id:
+			c += 1
+	return c
+
+
+func get_carried_summary() -> Dictionary:
+	## Returns Dictionary[StringName -> int] counts of each carried fuel type.
+	var summary: Dictionary = {}
+	for rec in carried_records:
+		summary[rec.fuel_type_id] = int(summary.get(rec.fuel_type_id, 0)) + 1
+	return summary
 
 
 func get_carried_definition() -> FuelDefinition:
-	if carried_record == null or reactor_controller == null:
+	var top := carried_record
+	if top == null or reactor_controller == null:
 		return null
-	return reactor_controller.fuel_inventory.get_fuel_definition(carried_record.fuel_type_id)
+	return reactor_controller.fuel_inventory.get_fuel_definition(top.fuel_type_id)
 
 
 func pick_up_from_storage(fuel_type_id: StringName) -> Dictionary:
+	return pick_up_multiple_from_storage(fuel_type_id, 1)
+
+
+func pick_up_multiple_from_storage(fuel_type_id: StringName, count: int) -> Dictionary:
 	if reactor_controller == null:
-		return {"ok": false, "reason": "NO_CONTROLLER"}
-	if carried_record != null:
-		action_feedback.emit("PROMPT_CARRY_FULL", [])
-		return {"ok": false, "reason": "ALREADY_CARRYING"}
+		return {"ok": false, "reason": "NO_CONTROLLER", "taken_count": 0}
+	if count <= 0:
+		return {"ok": false, "reason": "INVALID_COUNT", "taken_count": 0}
 	if not reactor_controller.can_modify_core():
 		action_feedback.emit("MSG_CANNOT_REFUEL_STATE", [])
-		return {"ok": false, "reason": "REACTOR_STATE_LOCKED"}
+		return {"ok": false, "reason": "REACTOR_STATE_LOCKED", "taken_count": 0}
 
-	var rec := reactor_controller.fuel_inventory.take_from_storage(fuel_type_id)
-	if rec == null:
+	var space := get_remaining_capacity()
+	if space <= 0:
+		action_feedback.emit("PROMPT_CARRY_FULL", [MAX_CARRY_CAPACITY])
+		return {"ok": false, "reason": "CARRY_CAPACITY_FULL", "taken_count": 0}
+
+	var to_take := mini(count, space)
+	var batch := reactor_controller.fuel_inventory.take_multiple_from_storage(fuel_type_id, to_take)
+	if batch.is_empty():
 		action_feedback.emit("MSG_NO_FUEL_IN_STOCK", [])
-		return {"ok": false, "reason": "OUT_OF_STOCK"}
+		return {"ok": false, "reason": "OUT_OF_STOCK", "taken_count": 0}
 
-	carried_record = rec
-	_attach_carried_visual(rec)
+	for rec in batch:
+		carried_records.append(rec)
+
+	_sync_carried_visuals()
 	if player_controller != null:
 		player_controller.is_carrying_fuel = true
+		player_controller.play_interact_animation()
+	carried_changed.emit(carried_record)
+	return {"ok": true, "reason": "", "record": carried_record, "taken_count": batch.size()}
+
+
+func return_carried_to_storage() -> Dictionary:
+	if reactor_controller == null or carried_records.is_empty():
+		return {"ok": false, "reason": "NOT_CARRYING"}
+	var rec := carried_records.pop_back() as FuelAssemblyRecord
+	var ok := reactor_controller.fuel_inventory.return_to_storage(rec)
+	if not ok:
+		carried_records.append(rec)
+		return {"ok": false, "reason": "RETURN_FAILED"}
+	_sync_carried_visuals()
+	if player_controller != null:
+		player_controller.is_carrying_fuel = is_carrying()
 		player_controller.play_interact_animation()
 	carried_changed.emit(carried_record)
 	return {"ok": true, "reason": "", "record": rec}
 
 
-func return_carried_to_storage() -> Dictionary:
-	if reactor_controller == null or carried_record == null:
-		return {"ok": false, "reason": "NOT_CARRYING"}
-	var rec := carried_record
-	var ok := reactor_controller.fuel_inventory.return_to_storage(rec)
-	if not ok:
-		return {"ok": false, "reason": "RETURN_FAILED"}
-	carried_record = null
-	_clear_carried_visual()
+func return_all_carried_to_storage() -> Dictionary:
+	if reactor_controller == null or carried_records.is_empty():
+		return {"ok": false, "reason": "NOT_CARRYING", "returned_count": 0}
+	var to_return := carried_records.duplicate()
+	carried_records.clear()
+	var returned := reactor_controller.fuel_inventory.return_multiple_to_storage(to_return)
+	_clear_carried_visuals()
 	if player_controller != null:
 		player_controller.is_carrying_fuel = false
 		player_controller.play_interact_animation()
 	carried_changed.emit(null)
-	return {"ok": true, "reason": "", "record": rec}
+	return {"ok": returned > 0, "reason": "", "returned_count": returned}
 
 
 func place_carried_into_core(coord: Vector2i) -> Dictionary:
 	if reactor_controller == null:
 		return {"ok": false, "reason": "NO_CONTROLLER"}
-	if carried_record == null:
+	if carried_records.is_empty():
 		return {"ok": false, "reason": "NOT_CARRYING"}
 	if not reactor_controller.can_modify_core():
 		action_feedback.emit("MSG_CANNOT_REFUEL_STATE", [])
 		return {"ok": false, "reason": "REACTOR_STATE_LOCKED"}
 
-	var rec := carried_record
+	var rec := carried_records.back() as FuelAssemblyRecord
 	rec.state = FuelAssemblyRecord.AssemblyState.IN_TRANSFER
 	var res := reactor_controller.request_load_assembly(coord, rec)
 	if not res["ok"]:
@@ -92,21 +154,21 @@ func place_carried_into_core(coord: Vector2i) -> Dictionary:
 			action_feedback.emit("PROMPT_SLOT_OCCUPIED", [label])
 		return res
 
-	carried_record = null
-	_clear_carried_visual()
+	carried_records.pop_back()
+	_sync_carried_visuals()
 	if player_controller != null:
-		player_controller.is_carrying_fuel = false
+		player_controller.is_carrying_fuel = is_carrying()
 		player_controller.play_interact_animation()
-	carried_changed.emit(null)
+	carried_changed.emit(carried_record)
 	return {"ok": true, "reason": "", "record": rec}
 
 
 func unload_from_core_to_hands(coord: Vector2i) -> Dictionary:
 	if reactor_controller == null:
 		return {"ok": false, "reason": "NO_CONTROLLER"}
-	if carried_record != null:
-		action_feedback.emit("PROMPT_CARRY_FULL", [])
-		return {"ok": false, "reason": "ALREADY_CARRYING"}
+	if get_remaining_capacity() <= 0:
+		action_feedback.emit("PROMPT_CARRY_FULL", [MAX_CARRY_CAPACITY])
+		return {"ok": false, "reason": "CARRY_CAPACITY_FULL"}
 	if not reactor_controller.can_modify_core():
 		action_feedback.emit("MSG_CANNOT_REFUEL_STATE", [])
 		return {"ok": false, "reason": "REACTOR_STATE_LOCKED"}
@@ -115,8 +177,8 @@ func unload_from_core_to_hands(coord: Vector2i) -> Dictionary:
 	if rec == null:
 		return {"ok": false, "reason": "SLOT_EMPTY"}
 
-	carried_record = rec
-	_attach_carried_visual(rec)
+	carried_records.append(rec)
+	_sync_carried_visuals()
 	if player_controller != null:
 		player_controller.is_carrying_fuel = true
 		player_controller.play_interact_animation()
@@ -124,23 +186,40 @@ func unload_from_core_to_hands(coord: Vector2i) -> Dictionary:
 	return {"ok": true, "reason": "", "record": rec}
 
 
-func _attach_carried_visual(rec: FuelAssemblyRecord) -> void:
-	_clear_carried_visual()
-	if player_controller == null or reactor_controller == null:
+func _sync_carried_visuals() -> void:
+	_clear_carried_visuals()
+	if player_controller == null or reactor_controller == null or carried_records.is_empty():
 		return
-	var fdef := reactor_controller.fuel_inventory.get_fuel_definition(rec.fuel_type_id)
-	if fdef == null:
-		return
-	var vis := FuelAssembly.new()
-	vis.name = "Carried_%s" % rec.assembly_id
-	vis.setup(rec.assembly_id, fdef)
-	vis.set_carried_mode(true)
-	vis.position = Vector3(0.0, -0.35, 0.0)
-	player_controller.get_carry_socket().add_child(vis)
-	_carried_visual = vis
+	var socket := player_controller.get_carry_socket()
+	var total := carried_records.size()
+	var vis_count := mini(total, MAX_VISUAL_CARRY_BUNDLES)
+	var start_idx := total - vis_count
+
+	for i in range(vis_count):
+		var rec := carried_records[start_idx + i]
+		var fdef := reactor_controller.fuel_inventory.get_fuel_definition(rec.fuel_type_id)
+		if fdef == null:
+			continue
+		var vis := FuelAssembly.new()
+		vis.name = "Carried_%d_%s" % [i, rec.assembly_id]
+		vis.setup(rec.assembly_id, fdef)
+		if vis_count == 1:
+			vis.set_carried_mode(true)
+			vis.position = Vector3(0.0, -0.35, 0.0)
+		else:
+			vis.scale = Vector3(0.46, 0.46, 0.46)
+			var cols := mini(vis_count, 3)
+			var col_i := i % 3
+			var row_i := i / 3
+			var x_off := (float(col_i) - float(cols - 1) * 0.5) * 0.21
+			var z_off := -float(row_i) * 0.19
+			vis.position = Vector3(x_off, -0.26, z_off)
+		socket.add_child(vis)
+		_carried_visuals.append(vis)
 
 
-func _clear_carried_visual() -> void:
-	if is_instance_valid(_carried_visual):
-		_carried_visual.queue_free()
-	_carried_visual = null
+func _clear_carried_visuals() -> void:
+	for vis in _carried_visuals:
+		if is_instance_valid(vis):
+			vis.queue_free()
+	_carried_visuals.clear()

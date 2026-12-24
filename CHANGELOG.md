@@ -2,6 +2,21 @@
 
 All notable changes to **Reactor Architect** are documented in this file.
 
+## [1.2.0] - 2026-12-25 (Multi-Carry Batch Fuel System & Deep Codebase Performance Optimization)
+### Added
+- **Batch Multi-Carry Fuel Handling (`FuelHandling.gd`, `FuelInventory.gd`, `MainHUD.gd`, `InteractionManager.gd`)**:
+  - Players can now carry up to **37 fuel assemblies simultaneously** (including mixed fuel types!) with strict unique `Assembly ID` accounting invariants.
+  - Added **`拿 1 束` / `拿 5 束` / `拿 10 束` / `拿滿 (37)`** batch pickup buttons on every card in `燃料庫存與資訊面板`, **`Shift+E`** (5× pickup) and **`Shift+F`** (return all) shortcuts at 3D storage racks, a 1-click **`全部歸還`** button on the Carry Card, and stacked 3D carried bundle cluster visuals on the engineer.
+  - Added **Click & Drag Continuous Fuel Painting** in Core View so players holding a batch can sweep the cursor across empty slots to load an entire core in seconds.
+
+### Optimized
+- **Zero-Churn Pooled Fuel Inventory UI & Coalesced Deferred Refresh (`MainHUD.gd`, `Main.gd`)**: Replaced per-action inventory UI destroy/rebuild loops with persistent pooled cards, shared button `StyleBoxFlat` templates, and frame-coalesced `request_refresh()` / `_queue_heatmap_refresh()` (reducing Clear Core / Save Load overhead from ~74 UI rebuilds to **1**).
+- **Batched `TrendChart` Rendering (`TrendChart.gd`)**: Replaced up to `895` individual `draw_line()` calls with a single pre-allocated `PackedVector2Array` and **5 batched `draw_polyline()` calls**.
+- **Zero-Allocation 60 Hz Physics Checks & Batch Inventory Signals (`ReactorController.gd`, `FuelInventory.gd`)**: Replaced per-tick `in [...]` heap array allocations with `match`/direct comparisons and added batch `take_multiple_from_storage` / `return_multiple_to_storage` signal coalescing.
+- **Faster `ToyCoreSolver` & Topology Caching (`ToyCoreSolver.gd`, `CoreTopologyDefinition.gd`)**: Precomputed inverse Cholesky diagonals (`inv_diag`) and hoisted row index offsets in Power Iteration; cached valid slot coordinate masks in `CoreTopologyDefinition`.
+- **GPU Buffer & Shader Uniform Efficiency (`PowerPlantWorld.gd`, `NuScaleReactor3D.gd`, `ControlPanel.gd`)**: Shared `BoxMesh` geometries by size key across the plant, cached button StyleBoxes in `ControlPanel`, and dirty-checked water shader `cherenkov_boost` uploads.
+- **Regression Suite Expanded to `23 / 23 PASS`** (including `test_batch_multi_carry_mixed_types_and_capacity_limit`).
+
 ## [1.1.1] - 2026-12-24 (Pixel-Perfect Core Slot Mouse Picking & Placement Fix)
 ### Fixed
 - **Eliminated 1–3 Slot Oblique Camera Parallax When Placing Fuel**: Replaced tall `1.4m` empty-slot collision boxes in `CoreGrid.gd` with exact analytical ray-to-slot-plane (`local y = 0.038m`) intersection (`CoreGrid.pick_slot_from_ray`) when carrying fuel, plus dynamic per-slot colliders (thin `0.08m` pads when empty, tall `1.28m` colliders only when occupied).

@@ -61,15 +61,9 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if reactor_definition == null:
 		return
-	var st := state_machine.current_state
-	if st in [
-		ReactorStateMachine.State.STARTUP,
-		ReactorStateMachine.State.OPERATING,
-		ReactorStateMachine.State.WARNING,
-		ReactorStateMachine.State.SCRAM,
-		ReactorStateMachine.State.COOLDOWN,
-	]:
-		_step_transients(delta)
+	match state_machine.current_state:
+		ReactorStateMachine.State.STARTUP, ReactorStateMachine.State.OPERATING, ReactorStateMachine.State.WARNING, ReactorStateMachine.State.SCRAM, ReactorStateMachine.State.COOLDOWN:
+			_step_transients(delta)
 
 
 func load_reactor_definition(p_def: ReactorDefinition) -> void:
@@ -95,11 +89,12 @@ func can_modify_core() -> bool:
 
 
 func is_operating() -> bool:
-	return state_machine.current_state in [
-		ReactorStateMachine.State.STARTUP,
-		ReactorStateMachine.State.OPERATING,
-		ReactorStateMachine.State.WARNING,
-	]
+	var st := state_machine.current_state
+	return (
+		st == ReactorStateMachine.State.STARTUP
+		or st == ReactorStateMachine.State.OPERATING
+		or st == ReactorStateMachine.State.WARNING
+	)
 
 
 func request_load_assembly(coord: Vector2i, record: FuelAssemblyRecord) -> Dictionary:
@@ -133,8 +128,8 @@ func request_clear_core_to_storage() -> int:
 		status_feedback.emit("MSG_CANNOT_REFUEL_STATE", [])
 		return 0
 	var removed := core_state.clear_all()
-	for rec in removed:
-		fuel_inventory.return_to_storage(rec)
+	if not removed.is_empty():
+		fuel_inventory.return_multiple_to_storage(removed)
 	if core_state.get_loaded_count() == 0:
 		state_machine.transition_to(ReactorStateMachine.State.SHUTDOWN)
 	return removed.size()
@@ -274,11 +269,7 @@ func trigger_rod_withdrawal_event() -> void:
 
 
 func request_scram(reason_key: String = "MSG_SCRAM_TRIGGERED") -> bool:
-	if state_machine.current_state in [
-		ReactorStateMachine.State.STARTUP,
-		ReactorStateMachine.State.OPERATING,
-		ReactorStateMachine.State.WARNING,
-	]:
+	if is_operating():
 		kinetics.trigger_scram()
 		state_machine.transition_to(ReactorStateMachine.State.SCRAM)
 		state_machine.transition_to(ReactorStateMachine.State.COOLDOWN)
@@ -324,7 +315,7 @@ func _step_transients(delta: float) -> void:
 		thermal.step(delta, kinetics.fission_power, ppf)
 		if kinetics.fission_power >= 0.25 or _startup_timer >= 3.2:
 			state_machine.transition_to(ReactorStateMachine.State.OPERATING)
-	elif st in [ReactorStateMachine.State.OPERATING, ReactorStateMachine.State.WARNING]:
+	elif st == ReactorStateMachine.State.OPERATING or st == ReactorStateMachine.State.WARNING:
 		kinetics.step(delta, thermal.fuel_temp_index, thermal.coolant_temp_index, true)
 		thermal.step(delta, kinetics.fission_power, ppf)
 		_evaluate_protection_system(delta, ppf)

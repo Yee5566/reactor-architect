@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Reactor Architect"
 config/description="3D Nuclear Reactor Educational Simulation Game (NuScale-inspired Light Water SMR)"
-config/version="1.1.1"
+config/version="1.2.0"
 run/main_scene="res://scenes/main/Main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"

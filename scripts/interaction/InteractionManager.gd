@@ -1,13 +1,15 @@
 class_name InteractionManager
 extends Node
-## Detects proximity interactables and 3D core slot raycasts, routing player input to FuelHandling and UI.
-## Supports E (pick up / interact / enter core loading), F (place / return), Q (exit core loading),
-## V (cycle reactor view mode), Tab (toggle Core View), and Esc (close / exit).
+## Detects proximity interactables and exact 3D core slot raycasts, routing player input to FuelHandling and UI.
+## Supports E (pick 1x / Shift+E pick 5x / interact / enter core / unload), F (place / return 1x / Shift+F return all),
+## Left-Click & Drag continuous fuel painting in Core View, Q (exit core loading), V (view mode), Tab, and Esc.
 
 signal prompt_changed(prompt_text: String)
 signal slot_selected(coord: Vector2i)
 signal control_console_requested()
 signal cancel_requested()
+
+const RACK_BATCH_PICKUP_COUNT: int = 5
 
 var player: PlayerController
 var camera_controller: CameraController
@@ -20,6 +22,8 @@ var _active_interactable: Node = null
 var _hovered_slot: Vector2i = Vector2i(-1, -1)
 var _target_slot: Vector2i = Vector2i(-1, -1)
 var _last_prompt: String = ""
+var _is_painting_fuel: bool = false
+var _last_painted_slot: Vector2i = Vector2i(-1, -1)
 
 
 func setup(
@@ -43,12 +47,35 @@ func setup(
 
 
 func _process(_delta: float) -> void:
+	if _is_painting_fuel and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_is_painting_fuel = false
+		_last_painted_slot = Vector2i(-1, -1)
+
 	_update_active_interactable()
 	_update_core_slot_target()
+
+	# Smooth click-and-drag batch painting across empty core slots while holding a stack of fuel assemblies
+	if _is_painting_fuel and fuel_handling != null and fuel_handling.is_carrying() and reactor_controller != null:
+		if _hovered_slot != Vector2i(-1, -1) and _hovered_slot != _last_painted_slot:
+			if not reactor_controller.core_state.is_slot_occupied(_hovered_slot):
+				var res := fuel_handling.place_carried_into_core(_hovered_slot)
+				if res["ok"]:
+					_last_painted_slot = _hovered_slot
+					slot_selected.emit(_hovered_slot)
+					if reactor_visual != null and reactor_visual.core_grid != null:
+						reactor_visual.core_grid.set_selected_slot(_hovered_slot)
+		if not fuel_handling.is_carrying():
+			_is_painting_fuel = false
+			_last_painted_slot = Vector2i(-1, -1)
+
 	_update_prompt()
 
 
 func _input(event: InputEvent) -> void:
+	if event.is_action_released("select_primary"):
+		_is_painting_fuel = false
+		_last_painted_slot = Vector2i(-1, -1)
+
 	# Intercept Tab before Godot GUI ui_focus_next consumes it when panels/buttons are visible
 	if event is InputEventKey and not (event as InputEventKey).echo:
 		if event.is_action_pressed("toggle_analysis"):
@@ -63,7 +90,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			reactor_visual.cycle_view_mode()
 		return
 
-	# Dedicated Q key exits Core Loading / Analysis view cleanly
 	if event.is_action_pressed("exit_core_view"):
 		if camera_controller != null and camera_controller.is_core_view:
 			exit_core_analysis_view()
@@ -104,6 +130,8 @@ func enter_core_analysis_view() -> void:
 func exit_core_analysis_view() -> void:
 	if camera_controller == null:
 		return
+	_is_painting_fuel = false
+	_last_painted_slot = Vector2i(-1, -1)
 	camera_controller.set_core_view(false)
 	if player != null:
 		player.movement_locked = false
@@ -127,18 +155,16 @@ func _handle_interact_action() -> void:
 		control_console_requested.emit()
 		return
 
-	# Priority 2: Fuel Storage Rack (pick up when empty-handed, or return when carrying)
+	# Priority 2: Fuel Storage Rack (E picks 1x, Shift+E picks 5x, stacking up to MAX_CARRY_CAPACITY)
 	if _active_interactable is FuelStorageRack:
 		var rack := _active_interactable as FuelStorageRack
-		if not fuel_handling.is_carrying():
-			fuel_handling.pick_up_from_storage(rack.fuel_type_id)
-		else:
-			fuel_handling.return_carried_to_storage()
+		var batch_n := RACK_BATCH_PICKUP_COUNT if Input.is_key_pressed(KEY_SHIFT) else 1
+		fuel_handling.pick_up_multiple_from_storage(rack.fuel_type_id, batch_n)
 		return
 
-	# Priority 3: In Core View, E unloads an occupied targeted slot when empty-handed
+	# Priority 3: In Core View, E unloads an occupied targeted slot into hands (supports batch unloading)
 	if camera_controller != null and camera_controller.is_core_view:
-		if _target_slot != Vector2i(-1, -1) and not fuel_handling.is_carrying() and reactor_controller.core_state.is_slot_occupied(_target_slot):
+		if _target_slot != Vector2i(-1, -1) and reactor_controller.core_state.is_slot_occupied(_target_slot):
 			fuel_handling.unload_from_core_to_hands(_target_slot)
 			slot_selected.emit(_target_slot)
 		return
@@ -148,10 +174,9 @@ func _handle_interact_action() -> void:
 		enter_core_analysis_view()
 		return
 
-	if _target_slot != Vector2i(-1, -1):
-		if not fuel_handling.is_carrying() and reactor_controller.core_state.is_slot_occupied(_target_slot):
-			fuel_handling.unload_from_core_to_hands(_target_slot)
-			slot_selected.emit(_target_slot)
+	if _target_slot != Vector2i(-1, -1) and reactor_controller.core_state.is_slot_occupied(_target_slot):
+		fuel_handling.unload_from_core_to_hands(_target_slot)
+		slot_selected.emit(_target_slot)
 
 
 func _handle_place_action() -> void:
@@ -159,7 +184,10 @@ func _handle_place_action() -> void:
 		return
 
 	if _active_interactable is FuelStorageRack:
-		fuel_handling.return_carried_to_storage()
+		if Input.is_key_pressed(KEY_SHIFT):
+			fuel_handling.return_all_carried_to_storage()
+		else:
+			fuel_handling.return_carried_to_storage()
 		return
 
 	if _target_slot != Vector2i(-1, -1):
@@ -187,7 +215,10 @@ func _handle_primary_click(click_pos: Vector2 = Vector2(-1.0, -1.0)) -> void:
 
 	if fuel_handling != null and fuel_handling.is_carrying():
 		if not reactor_controller.core_state.is_slot_occupied(picked):
-			fuel_handling.place_carried_into_core(picked)
+			var res := fuel_handling.place_carried_into_core(picked)
+			if res["ok"] and fuel_handling.is_carrying():
+				_is_painting_fuel = true
+				_last_painted_slot = picked
 
 
 func _update_active_interactable() -> void:
@@ -241,7 +272,6 @@ func _raycast_core_slot(override_mouse_pos: Vector2 = Vector2(-1.0, -1.0)) -> Ve
 	var viewport := cam.get_viewport()
 	if viewport == null:
 		return Vector2i(-1, -1)
-	# Prevent 3D core slot hover/click-through when cursor is over any interactive UI control/panel
 	if viewport.gui_get_hovered_control() != null:
 		return Vector2i(-1, -1)
 
@@ -250,14 +280,11 @@ func _raycast_core_slot(override_mouse_pos: Vector2 = Vector2(-1.0, -1.0)) -> Ve
 	var ray_dir := cam.project_ray_normal(mouse_pos)
 	var carrying := fuel_handling != null and fuel_handling.is_carrying()
 
-	# When carrying fuel (placing into empty flat slots), use exact analytical ray-to-slot-plane intersection
-	# so the hovered/clicked slot aligns pixel-for-pixel with the visible blue slot square from every camera angle!
 	if carrying:
 		var plane_hit := reactor_visual.core_grid.pick_slot_from_ray(ray_origin, ray_dir)
 		if plane_hit != Vector2i(-1, -1):
 			return plane_hit
 
-	# When empty-handed (inspecting/unloading tall loaded fuel assemblies), check occupied 3D colliders first
 	var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_origin + ray_dir * 50.0)
 	query.collide_with_areas = true
 	query.collide_with_bodies = false
@@ -268,7 +295,6 @@ func _raycast_core_slot(override_mouse_pos: Vector2 = Vector2(-1.0, -1.0)) -> Ve
 		if collider != null and collider.has_meta("slot_coord"):
 			return collider.get_meta("slot_coord") as Vector2i
 
-	# Seamless fallback to analytical slot plane (covers slot border seams with zero dead gaps)
 	return reactor_visual.core_grid.pick_slot_from_ray(ray_origin, ray_dir)
 
 
@@ -280,14 +306,13 @@ func _update_prompt() -> void:
 		prompt = tr("PROMPT_OPEN_CONSOLE")
 	elif _active_interactable is FuelStorageRack and reactor_controller != null:
 		var rack := _active_interactable as FuelStorageRack
+		var fdef := reactor_controller.fuel_inventory.get_fuel_definition(rack.fuel_type_id)
+		var fname := tr(fdef.display_name_key) if fdef != null else String(rack.fuel_type_id)
+		prompt = tr("PROMPT_PICKUP_FUEL") % [fname]
 		if fuel_handling != null and fuel_handling.is_carrying():
 			var cdef := fuel_handling.get_carried_definition()
 			var cname := tr(cdef.display_name_key) if cdef != null else ""
-			prompt = tr("PROMPT_RETURN_FUEL") % [cname]
-		else:
-			var fdef := reactor_controller.fuel_inventory.get_fuel_definition(rack.fuel_type_id)
-			var fname := tr(fdef.display_name_key) if fdef != null else String(rack.fuel_type_id)
-			prompt = tr("PROMPT_PICKUP_FUEL") % [fname]
+			prompt += "  ||  " + (tr("PROMPT_RETURN_FUEL") % [cname, fuel_handling.get_carried_count()])
 	elif _target_slot != Vector2i(-1, -1) and reactor_controller != null and reactor_controller.core_state.topology != null:
 		var slot_label := reactor_controller.core_state.topology.get_slot_label(_target_slot)
 		var existing := reactor_controller.core_state.get_assembly_at(_target_slot)
@@ -297,7 +322,7 @@ func _update_prompt() -> void:
 			else:
 				var cdef := fuel_handling.get_carried_definition()
 				var cname := tr(cdef.display_name_key) if cdef != null else ""
-				prompt = tr("PROMPT_PLACE_SLOT") % [cname, slot_label]
+				prompt = tr("PROMPT_PLACE_SLOT") % [cname, slot_label, fuel_handling.get_carried_count()]
 		elif existing != null:
 			var edef := reactor_controller.fuel_inventory.get_fuel_definition(existing.fuel_type_id)
 			var ename := tr(edef.display_name_key) if edef != null else String(existing.fuel_type_id)

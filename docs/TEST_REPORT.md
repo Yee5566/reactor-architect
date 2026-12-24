@@ -1,10 +1,10 @@
-# Reactor Architect — Official `v1.1.0` Test & Verification Report
+# Reactor Architect — Official `v1.2.0` Test & Verification Report
 
-**Date**: 2026-12-13  
-**Version**: `v1.1.0` (Unlimited Fuel, Bold High-Contrast Typography, 3D Visual Overhaul & Shareable Web Edition)  
+**Date**: 2026-12-25  
+**Version**: `v1.2.0` (Multi-Carry Batch Fuel System, Oblique Ray-Plane Picking & Deep Codebase Optimization)  
 **Engine**: Godot `4.4.1.stable.official.49a5bc7b6` (`GL Compatibility`, Standard GDScript)
 
-## 1. Automated Headless Regression Suite (`21 / 21 PASS`, Zero Script Errors)
+## 1. Automated Headless Regression Suite (`23 / 23 PASS`, Zero Script Errors)
 
 Command:
 ```powershell
@@ -13,10 +13,10 @@ Godot_v4.4.1-stable_win64_console.exe --headless --path . -s res://tests/test_ru
 
 | Suite | Coverage | Result |
 |---|---|---|
-| `test_core_topology.gd` | NuScale 7×7 circular-masked 37-slot core, corner masking, D4 neighbors, arbitrary non-square custom topology | 2 / 2 PASS |
-| `test_fuel_inventory_and_handling.gd` | 5 fuel types, unlimited supply flag, recycled ID reuse, over-carry/invalid-slot/occupied-slot/duplicate-ID guards, **100% single-fuel-type (`FUEL_BA` × 37) full-core loading** & snapshot | 3 / 3 PASS |
+| `test_core_topology.gd` | NuScale 7×7 circular-masked 37-slot core, corner masking, D4 neighbors, custom topology, **37-slot oblique ray-plane picking (`-72°` & `-44°`)** | 3 / 3 PASS |
+| `test_fuel_inventory_and_handling.gd` | 5 fuel types, unlimited supply, **batch multi-carry (up to 37 mixed types, LIFO placement, capacity cap, batch unload & return all)**, single-batch 37-slot `FUEL_BA` loading | 4 / 4 PASS |
 | `test_reactor_state_locks.gd` | 10-state FSM transitions & refueling lock enforcement across `ANALYZING`, `OPERATING`, `SCRAM`, `COOLDOWN` | 1 / 1 PASS |
-| `test_toy_core_solver.gd` | PPF exact cases, 1×1 analytical eigenvalue, uniform reflective core, partial-core Water Moderator diffusion & symmetry (`3.29 ms`), zero/invalid/non-convergence guards, partial-core startup & SCRAM (`k=1.1286`, `PPF=1.150`) | 6 / 6 PASS |
+| `test_toy_core_solver.gd` | PPF exact cases, 1×1 analytical eigenvalue, uniform reflective core, partial-core Water Moderator diffusion & symmetry (**`1.99 ms`**, 41% faster), zero/invalid/non-convergence guards, partial-core startup & SCRAM (`k=1.1286`, `PPF=1.150`) | 6 / 6 PASS |
 | `test_kinetics_and_thermal.gd` | Control rods & negative temperature feedback self-stabilization, post-SCRAM decay heat persistence (`0.0953 -> 0.0192`), cooling loss temperature rise & `dt=5.0s` stability | 3 / 3 PASS |
 | `test_save_and_missions.gd` | `SaveManager` round-trip & corrupt/duplicate-coord hardening, active-state load lock, 7-step `MissionManager` tutorial & `S/A/B/C` scoring, 4-species cute avatar switching & carry preservation + blink | 5 / 5 PASS |
 | `test_main_scene_boot.gd` | Full `Main.tscn` instantiation, 5 storage racks, Q-style avatar, 3-mode reactor cycling | 1 / 1 PASS |

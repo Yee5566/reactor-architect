@@ -10,6 +10,7 @@ var reactor_mount: Node3D
 var player_spawn: Marker3D
 
 var _zone_labels: Array[Dictionary] = []
+var _box_mesh_cache: Dictionary = {} ## String -> BoxMesh (reduces duplicate GPU vertex buffers)
 
 
 func _ready() -> void:
@@ -636,6 +637,16 @@ func _add_zone_sign(pos: Vector3, key: String, accent_color: Color) -> void:
 	_zone_labels.append({"label": lbl, "key": key})
 
 
+func _get_shared_box_mesh(sz: Vector3) -> BoxMesh:
+	var key := "%.3f_%.3f_%.3f" % [sz.x, sz.y, sz.z]
+	if _box_mesh_cache.has(key):
+		return _box_mesh_cache[key] as BoxMesh
+	var box := BoxMesh.new()
+	box.size = sz
+	_box_mesh_cache[key] = box
+	return box
+
+
 func _add_static_box(pos: Vector3, sz: Vector3, mat: Material) -> void:
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
@@ -650,18 +661,14 @@ func _add_static_box(pos: Vector3, sz: Vector3, mat: Material) -> void:
 	body.add_child(col)
 
 	var mesh_inst := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = sz
-	mesh_inst.mesh = box
+	mesh_inst.mesh = _get_shared_box_mesh(sz)
 	mesh_inst.material_override = mat
 	body.add_child(mesh_inst)
 
 
 func _add_visual_box(pos: Vector3, sz: Vector3, mat: Material, cast_shadows: bool = true) -> void:
 	var mesh_inst := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = sz
-	mesh_inst.mesh = box
+	mesh_inst.mesh = _get_shared_box_mesh(sz)
 	mesh_inst.material_override = mat
 	if not cast_shadows:
 		mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

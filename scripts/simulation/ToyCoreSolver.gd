@@ -136,23 +136,29 @@ func solve(snapshot: CoreSnapshot) -> SimulationResult:
 
 		m_mat[i * n + i] = diag
 
-	# Cholesky factorization M = L * L^T (guaranteed SPD for M-matrix)
+	# Cholesky factorization M = L * L^T (guaranteed SPD for M-matrix) + precomputed inverse diagonals
 	var l_mat := PackedFloat64Array()
+	var inv_diag := PackedFloat64Array()
 	l_mat.resize(n * n)
+	inv_diag.resize(n)
 	for i in range(n):
+		var row_i := i * n
 		for j in range(i + 1):
-			var sum_val: float = m_mat[i * n + j]
+			var row_j := j * n
+			var sum_val: float = m_mat[row_i + j]
 			for k in range(j):
-				sum_val -= l_mat[i * n + k] * l_mat[j * n + k]
+				sum_val -= l_mat[row_i + k] * l_mat[row_j + k]
 			if i == j:
 				if sum_val <= 1e-15 or is_nan(sum_val):
 					result.status = SimulationResult.Status.DIVERGED
 					result.solver_diagnostics = {"error": "Cholesky breakdown at index %d" % i}
 					result.calculation_time_ms = float(Time.get_ticks_usec() - start_usec) / 1000.0
 					return result
-				l_mat[i * n + j] = sqrt(sum_val)
+				var diag_val := sqrt(sum_val)
+				l_mat[row_i + j] = diag_val
+				inv_diag[i] = 1.0 / diag_val
 			else:
-				l_mat[i * n + j] = sum_val / l_mat[j * n + j]
+				l_mat[row_i + j] = sum_val * inv_diag[j]
 
 	# Power Iteration: M * phi = (1/k) * F * phi
 	var phi := PackedFloat64Array()
@@ -169,8 +175,9 @@ func solve(snapshot: CoreSnapshot) -> SimulationResult:
 		phi[i] = 1.0
 		source[i] = nsf_arr[i]
 		init_s_sum += source[i]
+	var inv_init_sum := 1.0 / init_s_sum
 	for i in range(n):
-		source[i] /= init_s_sum
+		source[i] *= inv_init_sum
 
 	var k_curr: float = 1.0
 	var converged := false
@@ -180,19 +187,22 @@ func solve(snapshot: CoreSnapshot) -> SimulationResult:
 
 	for iter in range(1, max_iter + 1):
 		iter_used = iter
-		# Forward substitution: L * y = source
+		# Forward substitution: L * y = source (hoisted row offsets & inverse diagonal multiply)
 		for i in range(n):
+			var row_i := i * n
 			var s := source[i]
 			for k in range(i):
-				s -= l_mat[i * n + k] * y_vec[k]
-			y_vec[i] = s / l_mat[i * n + i]
+				s -= l_mat[row_i + k] * y_vec[k]
+			y_vec[i] = s * inv_diag[i]
 
 		# Backward substitution: L^T * next_phi = y
 		for i in range(n - 1, -1, -1):
 			var s := y_vec[i]
+			var k_row := (i + 1) * n + i
 			for k in range(i + 1, n):
-				s -= l_mat[k * n + i] * next_phi[k]
-			next_phi[i] = maxf(0.0, s / l_mat[i * n + i])
+				s -= l_mat[k_row] * next_phi[k]
+				k_row += n
+			next_phi[i] = maxf(0.0, s * inv_diag[i])
 
 		var new_s_sum: float = 0.0
 		var max_phi: float = 0.0
@@ -208,16 +218,18 @@ func solve(snapshot: CoreSnapshot) -> SimulationResult:
 			return result
 
 		var k_next := new_s_sum
+		var inv_max_phi := 1.0 / max_phi
+		var inv_new_s_sum := 1.0 / new_s_sum
 		last_dk = absf(k_next - k_curr)
 		last_dphi = 0.0
 
 		for i in range(n):
-			var norm_phi := next_phi[i] / max_phi
+			var norm_phi := next_phi[i] * inv_max_phi
 			var diff := absf(norm_phi - phi[i])
 			if diff > last_dphi:
 				last_dphi = diff
 			phi[i] = norm_phi
-			source[i] = (nsf_arr[i] * next_phi[i]) / new_s_sum
+			source[i] = (nsf_arr[i] * next_phi[i]) * inv_new_s_sum
 
 		k_curr = k_next
 		if last_dk < tol and last_dphi < tol:

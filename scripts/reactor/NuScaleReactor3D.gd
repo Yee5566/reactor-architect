@@ -22,6 +22,8 @@ var _control_rod_cluster: Node3D
 var _cherenkov_ring_mat: StandardMaterial3D
 var _cherenkov_light: OmniLight3D
 var _flow_bead_mat: StandardMaterial3D
+var _pool_water_mat: ShaderMaterial
+var _last_cherenkov_boost: float = -1.0
 var _flow_beads: Array[Dictionary] = []
 var _flow_time: float = 0.0
 var _is_operating: bool = false
@@ -33,6 +35,7 @@ var _display_coolant_temp: float = 0.15
 
 
 func _ready() -> void:
+	_pool_water_mat = VisualShaders.get_reactor_pool_water_material()
 	_build_reactor_structure()
 	set_view_mode(ViewMode.CUTAWAY)
 
@@ -49,9 +52,7 @@ func set_operating_visual(operating: bool, warning: bool = false) -> void:
 		_cherenkov_light.visible = operating or warning
 	if _cherenkov_ring_mat != null:
 		_cherenkov_ring_mat.emission_enabled = operating or warning
-	var pool_mat := VisualShaders.get_reactor_pool_water_material()
-	if pool_mat != null:
-		pool_mat.set_shader_parameter("cherenkov_boost", 1.0 if operating else 0.0)
+	_set_pool_cherenkov_boost(1.0 if operating else 0.0)
 
 
 func sync_transient_visuals(rod_insertion: float, power_index: float, flow_index: float, coolant_temp: float) -> void:
@@ -59,9 +60,15 @@ func sync_transient_visuals(rod_insertion: float, power_index: float, flow_index
 	_display_power_index = maxf(0.0, power_index)
 	_display_flow_index = clampf(flow_index, 0.1, 1.65)
 	_display_coolant_temp = clampf(coolant_temp, 0.15, 2.0)
-	var pool_mat := VisualShaders.get_reactor_pool_water_material()
-	if pool_mat != null:
-		pool_mat.set_shader_parameter("cherenkov_boost", clampf(_display_power_index * 0.85, 0.0, 1.35))
+	_set_pool_cherenkov_boost(clampf(_display_power_index * 0.85, 0.0, 1.35))
+
+
+func _set_pool_cherenkov_boost(val: float) -> void:
+	if _pool_water_mat == null:
+		_pool_water_mat = VisualShaders.get_reactor_pool_water_material()
+	if _pool_water_mat != null and absf(val - _last_cherenkov_boost) > 0.005:
+		_last_cherenkov_boost = val
+		_pool_water_mat.set_shader_parameter("cherenkov_boost", val)
 
 
 func cycle_view_mode() -> ViewMode:

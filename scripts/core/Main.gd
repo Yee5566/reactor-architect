@@ -13,6 +13,7 @@ extends Node3D
 var active_reactor_visual: NuScaleReactor3D
 var sound_synth: SoundSynth
 var mission_manager: MissionManager
+var _heatmap_refresh_queued: bool = false
 
 
 func _ready() -> void:
@@ -59,7 +60,7 @@ func _connect_signals() -> void:
 
 	player.moved_distance.connect(mission_manager.notify_player_moved)
 	camera_rig.camera_interacted.connect(mission_manager.notify_camera_interacted)
-	mission_manager.mission_updated.connect(func() -> void: main_hud.refresh_all())
+	mission_manager.mission_updated.connect(func() -> void: main_hud.request_refresh())
 	mission_manager.tutorial_step_completed.connect(_on_tutorial_step_completed)
 
 	interaction_manager.prompt_changed.connect(main_hud.set_prompt_text)
@@ -87,6 +88,7 @@ func _connect_signals() -> void:
 	main_hud.visualization_changed.connect(_on_visualization_changed)
 	main_hud.quick_pickup_requested.connect(_on_quick_pickup)
 	main_hud.quick_return_requested.connect(_on_quick_return)
+	main_hud.quick_return_all_requested.connect(_on_quick_return_all)
 	main_hud.quick_unload_slot_requested.connect(_on_quick_unload_slot)
 
 	GameManager.locale_changed.connect(_on_locale_changed)
@@ -118,21 +120,21 @@ func _on_core_slot_updated(coord: Vector2i, record: FuelAssemblyRecord) -> void:
 		if record != null:
 			fdef = reactor_controller.fuel_inventory.get_fuel_definition(record.fuel_type_id)
 		active_reactor_visual.core_grid.sync_slot_visual(coord, record, fdef, true)
-		_refresh_core_heatmap()
+		_queue_heatmap_refresh()
 	if record != null:
 		_on_sfx_requested("place")
 		mission_manager.notify_fuel_placed(reactor_controller)
-	main_hud.refresh_all()
+	main_hud.request_refresh()
 
 
 func _on_inventory_changed(_fuel_type_id: StringName) -> void:
-	main_hud.refresh_all()
+	main_hud.request_refresh()
 
 
 func _on_carried_changed(record: FuelAssemblyRecord) -> void:
 	if record != null:
 		_on_sfx_requested("pickup")
-	main_hud.refresh_all()
+	main_hud.request_refresh()
 
 
 func _on_reactor_state_changed(_old_state: ReactorStateMachine.State, new_state: ReactorStateMachine.State) -> void:
@@ -214,15 +216,15 @@ func _on_analyze_pressed() -> void:
 
 
 func _on_startup_pressed() -> void:
-	# Safely return any carried fuel assembly to storage before locking the core for operation
+	# Safely return ALL carried fuel assemblies to storage before locking the core for operation
 	if fuel_handling != null and fuel_handling.is_carrying():
-		fuel_handling.return_carried_to_storage()
+		fuel_handling.return_all_carried_to_storage()
 	var res := reactor_controller.request_startup_with_current_core()
 	if res["ok"]:
 		if active_reactor_visual != null:
 			active_reactor_visual.set_view_mode(NuScaleReactor3D.ViewMode.CUTAWAY)
 		interaction_manager.exit_core_analysis_view()
-	main_hud.refresh_all()
+	main_hud.request_refresh()
 
 
 func _on_scram_pressed() -> void:
@@ -252,6 +254,18 @@ func _on_visualization_changed(mode: HeatmapRenderer.DisplayMode, scale: Heatmap
 		)
 
 
+func _queue_heatmap_refresh() -> void:
+	if _heatmap_refresh_queued:
+		return
+	_heatmap_refresh_queued = true
+	call_deferred("_flush_heatmap_refresh")
+
+
+func _flush_heatmap_refresh() -> void:
+	_heatmap_refresh_queued = false
+	_refresh_core_heatmap()
+
+
 func _refresh_core_heatmap() -> void:
 	if active_reactor_visual == null or active_reactor_visual.core_grid == null:
 		return
@@ -272,10 +286,10 @@ func _on_view_mode_pressed() -> void:
 
 func _on_clear_core_pressed() -> void:
 	if fuel_handling.is_carrying():
-		fuel_handling.return_carried_to_storage()
+		fuel_handling.return_all_carried_to_storage()
 	reactor_controller.request_clear_core_to_storage()
 	main_hud.set_visualization_mode(HeatmapRenderer.DisplayMode.FUEL_TYPE)
-	main_hud.refresh_all()
+	main_hud.request_refresh()
 
 
 func _on_outfit_color_pressed() -> void:
@@ -316,12 +330,16 @@ func _on_load_layout_pressed() -> void:
 		main_hud.show_toast("MSG_LOAD_NONE", [])
 
 
-func _on_quick_pickup(fuel_type_id: StringName) -> void:
-	fuel_handling.pick_up_from_storage(fuel_type_id)
+func _on_quick_pickup(fuel_type_id: StringName, count: int = 1) -> void:
+	fuel_handling.pick_up_multiple_from_storage(fuel_type_id, count)
 
 
 func _on_quick_return() -> void:
 	fuel_handling.return_carried_to_storage()
+
+
+func _on_quick_return_all() -> void:
+	fuel_handling.return_all_carried_to_storage()
 
 
 func _on_quick_unload_slot(coord: Vector2i) -> void:

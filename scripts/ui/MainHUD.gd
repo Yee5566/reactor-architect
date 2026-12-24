@@ -1,7 +1,7 @@
 class_name MainHUD
 extends CanvasLayer
-## Polished four-corner HUD plus Unlimited Fuel Inventory (with high-contrast dark bold fuel cards),
-## Scientific Core Analysis & Heatmap Controls, Slot Inspector, and Partial-Core Startup Control Panel.
+## Polished four-corner HUD with zero-churn pooled Unlimited Fuel Inventory cards (supporting batch +1/+5/+10/Fill pickup),
+## coalesced deferred UI refreshes, shared button StyleBoxes, Scientific Core Analysis, Slot Inspector, and ControlPanel.
 
 signal analyze_pressed()
 signal core_view_pressed()
@@ -21,8 +21,9 @@ signal cooling_changed(new_val: float)
 signal cooling_drop_test_pressed()
 signal rod_perturb_test_pressed()
 signal visualization_changed(mode: HeatmapRenderer.DisplayMode, scale: HeatmapRenderer.ColorScale, fixed_scale: bool)
-signal quick_pickup_requested(fuel_type_id: StringName)
+signal quick_pickup_requested(fuel_type_id: StringName, count: int)
 signal quick_return_requested()
+signal quick_return_all_requested()
 signal quick_unload_slot_requested(coord: Vector2i)
 
 const DARK_INK := Color(0.04, 0.07, 0.14, 1.0)
@@ -41,7 +42,13 @@ var _color_scale: HeatmapRenderer.ColorScale = HeatmapRenderer.ColorScale.VIRIDI
 var _fixed_scale: bool = false
 var _last_displayed_sec: int = -1
 var _last_displayed_fps: int = -1
+var _refresh_queued: bool = false
 var _legend_rects: Array[ColorRect] = []
+var _inventory_rows: Dictionary = {} ## StringName -> Dictionary {title, badge, desc, btn_1, btn_5, btn_10, btn_fill}
+var _btn_style_normal: StyleBoxFlat
+var _btn_style_hover: StyleBoxFlat
+var _btn_style_pressed: StyleBoxFlat
+var _btn_style_disabled: StyleBoxFlat
 
 # Top-Left
 var _lbl_reactor_name: Label
@@ -66,6 +73,7 @@ var _carry_style: StyleBoxFlat
 var _carry_swatch: ColorRect
 var _lbl_carry_title: Label
 var _lbl_carry_detail: Label
+var _btn_carry_return_all: Button
 var _prompt_panel: PanelContainer
 var _lbl_prompt: Label
 var _lbl_controls_hint: Label
@@ -86,6 +94,7 @@ var _btn_lang: Button
 var _inventory_panel: PanelContainer
 var _inventory_list_vbox: VBoxContainer
 var _lbl_inventory_title: Label
+var _btn_inv_return_all: Button
 var _btn_clear_core: Button
 
 var _analysis_panel: PanelContainer
@@ -116,6 +125,7 @@ var _lbl_toast: Label
 
 
 func _ready() -> void:
+	_init_shared_button_styles()
 	_build_hud_layout()
 	GameManager.locale_changed.connect(_on_locale_changed)
 
@@ -132,6 +142,20 @@ func bind_systems(
 	mission_manager = p_missions
 	if _control_panel != null:
 		_control_panel.bind_controller(p_reactor)
+	_rebuild_inventory_pool()
+	refresh_all()
+
+
+func request_refresh() -> void:
+	## Coalesces multiple rapid signals within the same frame (e.g. Clear Core / Batch Load) into one UI pass.
+	if _refresh_queued:
+		return
+	_refresh_queued = true
+	call_deferred("_flush_refresh")
+
+
+func _flush_refresh() -> void:
+	_refresh_queued = false
 	refresh_all()
 
 
@@ -210,7 +234,8 @@ func get_visualization_settings() -> Dictionary:
 
 func set_visualization_mode(mode: HeatmapRenderer.DisplayMode) -> void:
 	_vis_mode = mode
-	_refresh_analysis_panel()
+	if _analysis_panel != null and _analysis_panel.visible:
+		_refresh_analysis_panel()
 	visualization_changed.emit(_vis_mode, _color_scale, _fixed_scale)
 
 
@@ -218,10 +243,14 @@ func refresh_all() -> void:
 	_refresh_static_texts()
 	_refresh_reactor_status()
 	_refresh_carried_display()
-	_refresh_inventory_list()
-	_refresh_analysis_panel()
-	_refresh_slot_inspector()
-	_refresh_control_panel()
+	if _inventory_panel != null and _inventory_panel.visible:
+		_refresh_inventory_list()
+	if _analysis_panel != null and _analysis_panel.visible:
+		_refresh_analysis_panel()
+	if _inspected_coord != Vector2i(-1, -1):
+		_refresh_slot_inspector()
+	if _control_panel != null and _control_panel.visible:
+		_refresh_control_panel()
 
 
 func _on_locale_changed(_new_locale: String) -> void:
@@ -230,6 +259,7 @@ func _on_locale_changed(_new_locale: String) -> void:
 
 
 func _refresh_static_texts() -> void:
+	var zh := GameManager.current_locale == "zh_TW"
 	if reactor_controller != null and reactor_controller.reactor_definition != null:
 		_lbl_reactor_name.text = tr(reactor_controller.reactor_definition.display_name_key)
 	else:
@@ -254,11 +284,13 @@ func _refresh_static_texts() -> void:
 	_btn_inventory.text = tr("BTN_INVENTORY")
 	_btn_control.text = tr("BTN_CONTROL_PANEL")
 	_btn_avatar.text = tr("BTN_AVATAR")
-	_btn_outfit.text = "換衣色" if GameManager.current_locale == "zh_TW" else "Outfit"
+	_btn_outfit.text = "換衣色" if zh else "Outfit"
 	_btn_save.text = tr("BTN_SAVE")
 	_btn_load.text = tr("BTN_LOAD")
 	_btn_lang.text = tr("BTN_LANG")
 	_lbl_inventory_title.text = tr("PANEL_INVENTORY_TITLE")
+	_btn_inv_return_all.text = "全部歸還手中燃料" if zh else "Return All in Hand"
+	_btn_carry_return_all.text = "全部歸還" if zh else "Return All"
 	_btn_clear_core.text = tr("BTN_CLEAR_CORE")
 	_lbl_analysis_title.text = tr("PANEL_ANALYSIS_TITLE")
 	_lbl_slot_title.text = tr("PANEL_SLOT_INFO")
@@ -332,6 +364,7 @@ func _refresh_reactor_status() -> void:
 func _refresh_carried_display() -> void:
 	var bold_font := GameManager.get_bold_font()
 	_lbl_carry_title.add_theme_font_override("font", bold_font)
+	var zh := GameManager.current_locale == "zh_TW"
 	if fuel_handling == null or not fuel_handling.is_carrying():
 		_carry_swatch.color = Color(0.32, 0.40, 0.50, 1.0)
 		if _carry_style != null:
@@ -339,34 +372,65 @@ func _refresh_carried_display() -> void:
 		_lbl_carry_title.text = "%s: %s" % [tr("HUD_CARRYING"), tr("HUD_CARRYING_NONE")]
 		_lbl_carry_detail.text = ""
 		_lbl_carry_detail.visible = false
+		_btn_carry_return_all.visible = false
 		return
+
 	var rec := fuel_handling.carried_record
 	var fdef := fuel_handling.get_carried_definition()
+	var total_n := fuel_handling.get_carried_count()
+	var top_type_n := fuel_handling.get_carried_count_for_type(rec.fuel_type_id)
 	var fcol := fdef.display_color if fdef != null else Color(0.24, 0.58, 0.86)
+	var fname := tr(fdef.display_name_key) if fdef != null else String(rec.fuel_type_id)
 	_carry_swatch.color = fcol
 	if _carry_style != null:
 		_carry_style.border_color = fcol
-	_lbl_carry_title.text = "%s: %s" % [
-		tr("HUD_CARRYING"),
-		tr(fdef.display_name_key) if fdef != null else String(rec.fuel_type_id),
-	]
-	_lbl_carry_detail.text = "Assembly ID: %s" % rec.assembly_id
+
+	if total_n == 1:
+		_lbl_carry_title.text = "%s: %s" % [tr("HUD_CARRYING"), fname]
+		_lbl_carry_detail.text = "Assembly ID: %s" % rec.assembly_id
+	else:
+		if zh:
+			_lbl_carry_title.text = "%s: %s ×%d（共 %d / %d 束）" % [
+				tr("HUD_CARRYING"),
+				fname,
+				top_type_n,
+				total_n,
+				FuelHandling.MAX_CARRY_CAPACITY,
+			]
+		else:
+			_lbl_carry_title.text = "%s: %s x%d (Total %d / %d)" % [
+				tr("HUD_CARRYING"),
+				fname,
+				top_type_n,
+				total_n,
+				FuelHandling.MAX_CARRY_CAPACITY,
+			]
+		var summary := fuel_handling.get_carried_summary()
+		if summary.size() > 1 and reactor_controller != null:
+			var parts: PackedStringArray = PackedStringArray()
+			for ftype in summary.keys():
+				var sdef := reactor_controller.fuel_inventory.get_fuel_definition(ftype as StringName)
+				var sname := tr(sdef.display_name_key) if sdef != null else String(ftype)
+				parts.append("%s ×%d" % [sname, int(summary[ftype])])
+			_lbl_carry_detail.text = ("手中明細：" if zh else "In Hand: ") + "、".join(parts)
+		else:
+			_lbl_carry_detail.text = ("下一束放置 ID: %s（在爐心按住左鍵拖曳可連續擺放）" if zh else "Next ID: %s (Hold LMB & drag in Core View to paint)") % rec.assembly_id
+
 	_lbl_carry_detail.visible = true
+	_btn_carry_return_all.visible = true
 
 
-func _refresh_inventory_list() -> void:
+func _rebuild_inventory_pool() -> void:
+	## Allocates persistent Fuel Inventory cards once per reactor load (zero per-click UI node churn).
 	if reactor_controller == null or _inventory_list_vbox == null:
 		return
 	for c in _inventory_list_vbox.get_children():
 		c.queue_free()
+	_inventory_rows.clear()
 
-	var locked := not reactor_controller.can_modify_core()
-	_btn_clear_core.disabled = locked
 	var bold_font := GameManager.get_bold_font()
-	var zh := GameManager.current_locale == "zh_TW"
-	var unlim_tag := "無限供應" if zh else "Unlimited"
-
 	for fdef in reactor_controller.fuel_inventory.get_fuel_definitions():
+		var ftype := fdef.fuel_type_id
 		var item_card := PanelContainer.new()
 		var card_style := StyleBoxFlat.new()
 		card_style.bg_color = LIGHT_PLATE_BG
@@ -386,21 +450,15 @@ func _refresh_inventory_list() -> void:
 		item_card.add_theme_stylebox_override("panel", card_style)
 		_inventory_list_vbox.add_child(item_card)
 
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		item_card.add_child(row)
-
-		var text_box := VBoxContainer.new()
-		text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text_box.add_theme_constant_override("separation", 3)
-		row.add_child(text_box)
+		var card_vbox := VBoxContainer.new()
+		card_vbox.add_theme_constant_override("separation", 5)
+		item_card.add_child(card_vbox)
 
 		var title_row := HBoxContainer.new()
 		title_row.add_theme_constant_override("separation", 8)
-		text_box.add_child(title_row)
+		card_vbox.add_child(title_row)
 
 		var title := Label.new()
-		title.text = tr(fdef.display_name_key)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title.add_theme_font_override("font", bold_font)
 		title.add_theme_font_size_override("font_size", 15)
@@ -408,34 +466,83 @@ func _refresh_inventory_list() -> void:
 		title_row.add_child(title)
 
 		var badge := Label.new()
-		badge.text = "[%s]" % unlim_tag
 		badge.add_theme_font_override("font", bold_font)
 		badge.add_theme_font_size_override("font_size", 11)
 		badge.add_theme_color_override("font_color", Color(0.08, 0.34, 0.22, 1.0))
 		title_row.add_child(badge)
 
 		var desc := Label.new()
-		desc.text = tr(fdef.description_key)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		desc.add_theme_font_size_override("font_size", 12)
 		desc.add_theme_color_override("font_color", DARK_SUB_INK)
-		text_box.add_child(desc)
+		card_vbox.add_child(desc)
 
-		var carrying := fuel_handling != null and fuel_handling.is_carrying()
-		if carrying and fuel_handling.carried_record.fuel_type_id == fdef.fuel_type_id:
-			var btn_ret := _make_button(func() -> void: quick_return_requested.emit(), true)
-			btn_ret.custom_minimum_size = Vector2(76, 36)
-			btn_ret.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			btn_ret.text = "歸還" if zh else "Return"
-			row.add_child(btn_ret)
+		# Batch multi-pickup button strip (+1 / +5 / +10 / Fill 37)
+		var btn_row := HBoxContainer.new()
+		btn_row.add_theme_constant_override("separation", 6)
+		card_vbox.add_child(btn_row)
+
+		var btn_1 := _make_button(func() -> void: quick_pickup_requested.emit(ftype, 1), true)
+		var btn_5 := _make_button(func() -> void: quick_pickup_requested.emit(ftype, 5), true)
+		var btn_10 := _make_button(func() -> void: quick_pickup_requested.emit(ftype, 10), true)
+		var btn_fill := _make_button(func() -> void: quick_pickup_requested.emit(ftype, FuelHandling.MAX_CARRY_CAPACITY), true)
+		for b: Button in [btn_1, btn_5, btn_10, btn_fill]:
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.custom_minimum_size = Vector2(0, 30)
+			btn_row.add_child(b)
+
+		_inventory_rows[ftype] = {
+			"def": fdef,
+			"title": title,
+			"badge": badge,
+			"desc": desc,
+			"btn_1": btn_1,
+			"btn_5": btn_5,
+			"btn_10": btn_10,
+			"btn_fill": btn_fill,
+		}
+
+
+func _refresh_inventory_list() -> void:
+	if reactor_controller == null or _inventory_list_vbox == null:
+		return
+	if _inventory_rows.is_empty():
+		_rebuild_inventory_pool()
+
+	var locked := not reactor_controller.can_modify_core()
+	var carried_total := fuel_handling.get_carried_count() if fuel_handling != null else 0
+	var space_left := fuel_handling.get_remaining_capacity() if fuel_handling != null else FuelHandling.MAX_CARRY_CAPACITY
+	var zh := GameManager.current_locale == "zh_TW"
+	var unlim_tag := "無限供應" if zh else "Unlimited"
+
+	_btn_clear_core.disabled = locked
+	_btn_inv_return_all.disabled = carried_total == 0
+	_btn_inv_return_all.text = ("全部歸還手中燃料 (%d)" % carried_total) if zh else ("Return All (%d)" % carried_total)
+
+	for ftype in _inventory_rows.keys():
+		var row: Dictionary = _inventory_rows[ftype]
+		var fdef := row["def"] as FuelDefinition
+		var in_hand := fuel_handling.get_carried_count_for_type(ftype as StringName) if fuel_handling != null else 0
+		(row["title"] as Label).text = tr(fdef.display_name_key)
+		if in_hand > 0:
+			(row["badge"] as Label).text = ("[%s | 手中 %d]" % [unlim_tag, in_hand]) if zh else ("[%s | Hand %d]" % [unlim_tag, in_hand])
 		else:
-			var ftype := fdef.fuel_type_id
-			var btn_take := _make_button(func() -> void: quick_pickup_requested.emit(ftype), true)
-			btn_take.custom_minimum_size = Vector2(76, 36)
-			btn_take.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			btn_take.text = "拿取" if zh else "Take"
-			btn_take.disabled = locked or carrying
-			row.add_child(btn_take)
+			(row["badge"] as Label).text = "[%s]" % unlim_tag
+		(row["desc"] as Label).text = tr(fdef.description_key)
+
+		var b1 := row["btn_1"] as Button
+		var b5 := row["btn_5"] as Button
+		var b10 := row["btn_10"] as Button
+		var bfill := row["btn_fill"] as Button
+		b1.text = "拿 1 束" if zh else "+1"
+		b5.text = "拿 5 束" if zh else "+5"
+		b10.text = "拿 10 束" if zh else "+10"
+		bfill.text = ("拿滿 (%d)" % FuelHandling.MAX_CARRY_CAPACITY) if zh else ("Fill (%d)" % FuelHandling.MAX_CARRY_CAPACITY)
+		var can_take := not locked and space_left > 0
+		b1.disabled = not can_take
+		b5.disabled = not can_take
+		b10.disabled = not can_take
+		bfill.disabled = not can_take
 
 
 func _refresh_analysis_panel() -> void:
@@ -592,12 +699,43 @@ func _refresh_slot_inspector() -> void:
 			]
 		_btn_slot_unload.visible = true
 		_btn_slot_unload.text = "卸載至手中" if zh else "Unload to Hands"
-		_btn_slot_unload.disabled = (fuel_handling != null and fuel_handling.is_carrying()) or not reactor_controller.can_modify_core()
+		var no_space := fuel_handling != null and fuel_handling.get_remaining_capacity() <= 0
+		_btn_slot_unload.disabled = no_space or not reactor_controller.can_modify_core()
 
 
 func _refresh_control_panel() -> void:
 	if _control_panel != null:
 		_control_panel.refresh()
+
+
+func _init_shared_button_styles() -> void:
+	_btn_style_normal = StyleBoxFlat.new()
+	_btn_style_normal.bg_color = Color(0.14, 0.22, 0.33, 0.96)
+	_btn_style_normal.corner_radius_top_left = 6
+	_btn_style_normal.corner_radius_top_right = 6
+	_btn_style_normal.corner_radius_bottom_left = 6
+	_btn_style_normal.corner_radius_bottom_right = 6
+	_btn_style_normal.border_width_left = 1
+	_btn_style_normal.border_width_right = 1
+	_btn_style_normal.border_width_top = 1
+	_btn_style_normal.border_width_bottom = 2
+	_btn_style_normal.border_color = Color(0.30, 0.52, 0.72, 0.75)
+	_btn_style_normal.content_margin_left = 8
+	_btn_style_normal.content_margin_right = 8
+	_btn_style_normal.content_margin_top = 5
+	_btn_style_normal.content_margin_bottom = 5
+
+	_btn_style_hover = _btn_style_normal.duplicate() as StyleBoxFlat
+	_btn_style_hover.bg_color = Color(0.20, 0.33, 0.48, 0.98)
+	_btn_style_hover.border_color = Color(0.45, 0.78, 0.98, 0.95)
+
+	_btn_style_pressed = _btn_style_normal.duplicate() as StyleBoxFlat
+	_btn_style_pressed.bg_color = Color(0.11, 0.40, 0.58, 0.98)
+	_btn_style_pressed.border_color = Color(0.55, 0.90, 1.0, 1.0)
+
+	_btn_style_disabled = _btn_style_normal.duplicate() as StyleBoxFlat
+	_btn_style_disabled.bg_color = Color(0.12, 0.16, 0.22, 0.75)
+	_btn_style_disabled.border_color = Color(0.22, 0.28, 0.36, 0.50)
 
 
 func _build_hud_layout() -> void:
@@ -669,21 +807,20 @@ func _build_hud_layout() -> void:
 	tr_box.add_child(_lbl_metrics)
 	tr_box.add_child(_lbl_fps)
 
-	# --- BOTTOM LEFT CARD (High-Contrast Prompt & Carry Plate + Hints) ---
+	# --- BOTTOM LEFT CARD (High-Contrast Prompt & Multi-Carry Plate + Hints) ---
 	var bl_vbox := VBoxContainer.new()
 	bl_vbox.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	bl_vbox.anchor_top = 1.0
 	bl_vbox.anchor_bottom = 1.0
 	bl_vbox.offset_left = 14
-	bl_vbox.offset_right = 630
-	bl_vbox.offset_top = -164
+	bl_vbox.offset_right = 665
+	bl_vbox.offset_top = -170
 	bl_vbox.offset_bottom = -14
 	bl_vbox.alignment = BoxContainer.ALIGNMENT_END
 	bl_vbox.add_theme_constant_override("separation", 6)
 	bl_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bl_vbox)
 
-	# High-contrast warm ivory-amber prompt plate with deep bold ink
 	_prompt_panel = PanelContainer.new()
 	var prompt_style := StyleBoxFlat.new()
 	prompt_style.bg_color = Color(0.97, 0.95, 0.86, 0.97)
@@ -713,7 +850,6 @@ func _build_hud_layout() -> void:
 	_lbl_prompt.add_theme_color_override("font_color", DARK_INK)
 	_prompt_panel.add_child(_lbl_prompt)
 
-	# High-contrast crisp light Carry Fuel card with deep bold ink
 	_carry_panel = PanelContainer.new()
 	_carry_style = StyleBoxFlat.new()
 	_carry_style.bg_color = LIGHT_PLATE_BG
@@ -727,7 +863,7 @@ func _build_hud_layout() -> void:
 	_carry_style.border_width_bottom = 1
 	_carry_style.border_color = Color(0.38, 0.48, 0.60, 0.90)
 	_carry_style.content_margin_left = 12
-	_carry_style.content_margin_right = 12
+	_carry_style.content_margin_right = 10
 	_carry_style.content_margin_top = 7
 	_carry_style.content_margin_bottom = 7
 	_carry_style.shadow_size = 5
@@ -745,6 +881,7 @@ func _build_hud_layout() -> void:
 	carry_row.add_child(_carry_swatch)
 
 	var carry_txt := VBoxContainer.new()
+	carry_txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	carry_txt.add_theme_constant_override("separation", 1)
 	carry_row.add_child(carry_txt)
 
@@ -757,6 +894,11 @@ func _build_hud_layout() -> void:
 	_lbl_carry_detail.add_theme_color_override("font_color", DARK_SUB_INK)
 	carry_txt.add_child(_lbl_carry_title)
 	carry_txt.add_child(_lbl_carry_detail)
+
+	_btn_carry_return_all = _make_button(func() -> void: quick_return_all_requested.emit(), true)
+	_btn_carry_return_all.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_btn_carry_return_all.visible = false
+	carry_row.add_child(_btn_carry_return_all)
 
 	var hint_panel := _make_card_panel(Color(0.07, 0.11, 0.17, 0.88))
 	bl_vbox.add_child(hint_panel)
@@ -788,13 +930,15 @@ func _build_hud_layout() -> void:
 	_btn_inventory = _make_button(func() -> void:
 		_inventory_panel.visible = not _inventory_panel.visible
 		_control_panel.visible = false
-		_refresh_inventory_list()
+		if _inventory_panel.visible:
+			_refresh_inventory_list()
 	, true)
 	_btn_control = _make_button(func() -> void:
 		_control_panel.visible = not _control_panel.visible
 		_inventory_panel.visible = false
 		_analysis_panel.visible = false
-		_refresh_control_panel()
+		if _control_panel.visible:
+			_refresh_control_panel()
 	, true)
 	_btn_avatar = _make_button(func() -> void: avatar_species_pressed.emit())
 	_btn_outfit = _make_button(func() -> void: outfit_color_pressed.emit())
@@ -813,7 +957,7 @@ func _build_hud_layout() -> void:
 	br_grid.add_child(_btn_load)
 	br_grid.add_child(_btn_lang)
 
-	# --- MODAL: UNLIMITED FUEL INVENTORY PANEL ---
+	# --- MODAL: UNLIMITED FUEL INVENTORY PANEL (Batch Multi-Pickup) ---
 	_inventory_panel = _make_card_panel(Color(0.08, 0.12, 0.19, 0.96))
 	_inventory_panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	_inventory_panel.offset_left = 14
@@ -824,7 +968,7 @@ func _build_hud_layout() -> void:
 	root.add_child(_inventory_panel)
 
 	var inv_vbox := VBoxContainer.new()
-	inv_vbox.add_theme_constant_override("separation", 10)
+	inv_vbox.add_theme_constant_override("separation", 8)
 	_inventory_panel.add_child(inv_vbox)
 
 	var inv_header := HBoxContainer.new()
@@ -845,8 +989,15 @@ func _build_hud_layout() -> void:
 	_inventory_list_vbox.add_theme_constant_override("separation", 8)
 	scroll.add_child(_inventory_list_vbox)
 
+	var inv_footer := HBoxContainer.new()
+	inv_footer.add_theme_constant_override("separation", 8)
+	inv_vbox.add_child(inv_footer)
+	_btn_inv_return_all = _make_button(func() -> void: quick_return_all_requested.emit(), true)
+	_btn_inv_return_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_clear_core = _make_button(func() -> void: clear_core_pressed.emit(), true)
-	inv_vbox.add_child(_btn_clear_core)
+	_btn_clear_core.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inv_footer.add_child(_btn_inv_return_all)
+	inv_footer.add_child(_btn_clear_core)
 
 	# --- PANEL: SCIENTIFIC CORE ANALYSIS & HEATMAP CONTROLS ---
 	_analysis_panel = _make_card_panel(Color(0.07, 0.12, 0.19, 0.95))
@@ -938,7 +1089,7 @@ func _build_hud_layout() -> void:
 	_control_panel.rod_perturb_test_requested.connect(func() -> void: rod_perturb_test_pressed.emit())
 	root.add_child(_control_panel)
 
-	# --- SLOT INSPECTOR CARD (Docked Bottom-Right above Action Bar so Center Core & Left Inventory stay 100% clear!) ---
+	# --- SLOT INSPECTOR CARD ---
 	_slot_panel = _make_card_panel(Color(0.08, 0.13, 0.20, 0.96))
 	_slot_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_slot_panel.anchor_left = 1.0
@@ -966,7 +1117,6 @@ func _build_hud_layout() -> void:
 	slot_close.custom_minimum_size = Vector2(28, 24)
 	slot_hdr.add_child(slot_close)
 
-	# High-contrast light fuel badge inside Slot Inspector
 	_slot_fuel_card = PanelContainer.new()
 	_slot_fuel_style = StyleBoxFlat.new()
 	_slot_fuel_style.bg_color = LIGHT_PLATE_BG
@@ -1059,38 +1209,9 @@ func _make_button(callback: Callable, bold: bool = false) -> Button:
 	btn.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
 	btn.add_theme_color_override("font_disabled_color", Color(0.52, 0.58, 0.66))
-
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.14, 0.22, 0.33, 0.96)
-	normal.corner_radius_top_left = 6
-	normal.corner_radius_top_right = 6
-	normal.corner_radius_bottom_left = 6
-	normal.corner_radius_bottom_right = 6
-	normal.border_width_left = 1
-	normal.border_width_right = 1
-	normal.border_width_top = 1
-	normal.border_width_bottom = 2
-	normal.border_color = Color(0.30, 0.52, 0.72, 0.75)
-	normal.content_margin_left = 9
-	normal.content_margin_right = 9
-	normal.content_margin_top = 5
-	normal.content_margin_bottom = 5
-
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(0.20, 0.33, 0.48, 0.98)
-	hover.border_color = Color(0.45, 0.78, 0.98, 0.95)
-
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(0.11, 0.40, 0.58, 0.98)
-	pressed.border_color = Color(0.55, 0.90, 1.0, 1.0)
-
-	var disabled := normal.duplicate() as StyleBoxFlat
-	disabled.bg_color = Color(0.12, 0.16, 0.22, 0.75)
-	disabled.border_color = Color(0.22, 0.28, 0.36, 0.50)
-
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
-	btn.add_theme_stylebox_override("disabled", disabled)
+	btn.add_theme_stylebox_override("normal", _btn_style_normal)
+	btn.add_theme_stylebox_override("hover", _btn_style_hover)
+	btn.add_theme_stylebox_override("pressed", _btn_style_pressed)
+	btn.add_theme_stylebox_override("disabled", _btn_style_disabled)
 	btn.pressed.connect(callback)
 	return btn

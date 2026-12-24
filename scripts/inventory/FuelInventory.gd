@@ -1,7 +1,7 @@
 class_name FuelInventory
 extends RefCounted
 ## Unlimited-supply FuelInventory that dynamically mints and recycles unique FuelAssemblyRecord instances.
-## Allows filling the entire core with 100% of any single fuel type while preserving unique Assembly IDs.
+## Supports single and batch multi-assembly pickup/return while maintaining strict Assembly ID invariants.
 
 signal inventory_changed(fuel_type_id: StringName)
 
@@ -56,6 +56,45 @@ func has_record(assembly_id: String) -> bool:
 
 
 func take_from_storage(fuel_type_id: StringName) -> FuelAssemblyRecord:
+	var rec := _take_one_silent(fuel_type_id)
+	if rec != null:
+		inventory_changed.emit(fuel_type_id)
+	return rec
+
+
+func take_multiple_from_storage(fuel_type_id: StringName, count: int) -> Array[FuelAssemblyRecord]:
+	var taken: Array[FuelAssemblyRecord] = []
+	if count <= 0 or not _catalog.has(fuel_type_id):
+		return taken
+	for _i in range(count):
+		var rec := _take_one_silent(fuel_type_id)
+		if rec != null:
+			taken.append(rec)
+	if not taken.is_empty():
+		inventory_changed.emit(fuel_type_id)
+	return taken
+
+
+func return_to_storage(record: FuelAssemblyRecord) -> bool:
+	var ok := _return_one_silent(record)
+	if ok:
+		inventory_changed.emit(record.fuel_type_id)
+	return ok
+
+
+func return_multiple_to_storage(records: Array[FuelAssemblyRecord]) -> int:
+	var returned_types: Dictionary = {}
+	var count: int = 0
+	for rec in records:
+		if _return_one_silent(rec):
+			returned_types[rec.fuel_type_id] = true
+			count += 1
+	for ftype in returned_types.keys():
+		inventory_changed.emit(ftype as StringName)
+	return count
+
+
+func _take_one_silent(fuel_type_id: StringName) -> FuelAssemblyRecord:
 	if not _catalog.has(fuel_type_id):
 		return null
 	var bucket: Array = _storage_buckets[fuel_type_id]
@@ -73,11 +112,10 @@ func take_from_storage(fuel_type_id: StringName) -> FuelAssemblyRecord:
 
 	rec.state = FuelAssemblyRecord.AssemblyState.CARRIED
 	rec.grid_coord = Vector2i(-1, -1)
-	inventory_changed.emit(fuel_type_id)
 	return rec
 
 
-func return_to_storage(record: FuelAssemblyRecord) -> bool:
+func _return_one_silent(record: FuelAssemblyRecord) -> bool:
 	if record == null:
 		return false
 	if not _all_records.has(record.assembly_id):
@@ -90,12 +128,12 @@ func return_to_storage(record: FuelAssemblyRecord) -> bool:
 	record.state = FuelAssemblyRecord.AssemblyState.IN_STORAGE
 	record.grid_coord = Vector2i(-1, -1)
 	bucket.append(record)
-	inventory_changed.emit(record.fuel_type_id)
 	return true
 
 
-func verify_accounting_invariants(core_state: CoreState, carried_record: FuelAssemblyRecord) -> bool:
-	## Verifies that every minted assembly exists in exactly one valid location (storage pool, carried, or core).
+func verify_accounting_invariants(core_state: CoreState, carried_input: Variant) -> bool:
+	## Verifies that every minted assembly exists in exactly one valid location (storage pool, carried stack, or core).
+	## Accepts either a single FuelAssemblyRecord, null, or an Array of FuelAssemblyRecord instances.
 	var seen_ids: Dictionary = {}
 	for ftype in _storage_buckets.keys():
 		var bucket: Array = _storage_buckets[ftype]
@@ -106,12 +144,21 @@ func verify_accounting_invariants(core_state: CoreState, carried_record: FuelAss
 				return false
 			seen_ids[rec.assembly_id] = true
 
-	if carried_record != null:
-		if carried_record.state != FuelAssemblyRecord.AssemblyState.CARRIED and carried_record.state != FuelAssemblyRecord.AssemblyState.IN_TRANSFER:
+	var carried_list: Array = []
+	if carried_input is Array:
+		carried_list = carried_input as Array
+	elif carried_input is FuelAssemblyRecord:
+		carried_list = [carried_input]
+
+	for item in carried_list:
+		var rec := item as FuelAssemblyRecord
+		if rec == null:
 			return false
-		if seen_ids.has(carried_record.assembly_id):
+		if rec.state != FuelAssemblyRecord.AssemblyState.CARRIED and rec.state != FuelAssemblyRecord.AssemblyState.IN_TRANSFER:
 			return false
-		seen_ids[carried_record.assembly_id] = true
+		if seen_ids.has(rec.assembly_id):
+			return false
+		seen_ids[rec.assembly_id] = true
 
 	if core_state != null:
 		for coord in core_state.get_loaded_coords():

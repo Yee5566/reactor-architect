@@ -83,9 +83,9 @@ static func load_core_layout(
 	if typeof(raw_slots) != TYPE_ARRAY:
 		return {"ok": false, "reason": "CORRUPT_SLOTS"}
 
-	# Return any carried assembly + clear core cleanly before reconstructing saved layout
+	# Return ALL carried assemblies + clear core cleanly before reconstructing saved layout
 	if fuel_handling != null and fuel_handling.is_carrying():
-		fuel_handling.return_carried_to_storage()
+		fuel_handling.return_all_carried_to_storage()
 	reactor_controller.request_clear_core_to_storage()
 
 	var slots_arr := raw_slots as Array

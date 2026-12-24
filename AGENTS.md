@@ -19,7 +19,7 @@ This repository contains **Reactor Architect (核反應器架構師)**, a 3D Q-s
    - `CoreSnapshot.gd`, `CoreState.gd`, `ReactorStateMachine.gd` (10 states), `ReactorController.gd` (orchestrates solver, transient ticks, 180-sample telemetry ring buffers, and refueling state locks).
 4. **Gameplay, Inventory & Persistence Layer** (`scripts/inventory/`, `scripts/interaction/`, `scripts/missions/`, `scripts/save/`):
    - `FuelInventory.gd`: **Unlimited supply** (`is_unlimited() == true`) that dynamically mints & recycles unique `ASM-<TYPE>-<NNN>` IDs so players can fill all 37 slots with 100% of any single fuel type.
-   - `FuelHandling.gd`: Single-carry enforcement, slot/state lock guards, core load/unload.
+   - `FuelHandling.gd`: Multi-carry batch stack (up to `MAX_CARRY_CAPACITY = 37`, supporting mixed fuel types, LIFO placement, click-and-drag painting, and `return_all_carried_to_storage`), slot/state lock guards, core load/unload.
    - `InteractionManager.gd`: `E` (interact / enter core), `F` (place / return), `Q` (exit core view), `V` (cycle Normal / Cutaway / Analysis), `Tab` (toggle Core View), `Esc` (close modals).
    - `MissionManager.gd`: 7-step nuclear engineering Tutorial + Sandbox mode + `S/A/B/C` core scoring.
    - `SaveManager.gd`: Local `user://` JSON save/load (Windows AppData & Web IndexedDB).
