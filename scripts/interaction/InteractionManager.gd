@@ -84,7 +84,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("select_primary"):
-		_handle_primary_click()
+		var click_pos := Vector2(-1.0, -1.0)
+		if event is InputEventMouseButton:
+			click_pos = (event as InputEventMouseButton).position
+		_handle_primary_click(click_pos)
 		return
 
 
@@ -169,16 +172,22 @@ func _handle_place_action() -> void:
 		enter_core_analysis_view()
 
 
-func _handle_primary_click() -> void:
-	if _hovered_slot == Vector2i(-1, -1) or reactor_controller == null:
+func _handle_primary_click(click_pos: Vector2 = Vector2(-1.0, -1.0)) -> void:
+	if reactor_controller == null:
 		return
-	slot_selected.emit(_hovered_slot)
+	var picked := _raycast_core_slot(click_pos) if click_pos.x >= 0.0 else _hovered_slot
+	if picked == Vector2i(-1, -1):
+		return
+	_hovered_slot = picked
+	_target_slot = picked
+	slot_selected.emit(picked)
 	if reactor_visual != null and reactor_visual.core_grid != null:
-		reactor_visual.core_grid.set_selected_slot(_hovered_slot)
+		reactor_visual.core_grid.set_selected_slot(picked)
+		reactor_visual.core_grid.set_highlighted_slot(picked)
 
 	if fuel_handling != null and fuel_handling.is_carrying():
-		if not reactor_controller.core_state.is_slot_occupied(_hovered_slot):
-			fuel_handling.place_carried_into_core(_hovered_slot)
+		if not reactor_controller.core_state.is_slot_occupied(picked):
+			fuel_handling.place_carried_into_core(picked)
 
 
 func _update_active_interactable() -> void:
@@ -205,8 +214,9 @@ func _update_active_interactable() -> void:
 func _update_core_slot_target() -> void:
 	_hovered_slot = _raycast_core_slot()
 	var resolved := _hovered_slot
+	var in_core := camera_controller != null and camera_controller.is_core_view
 
-	if resolved == Vector2i(-1, -1) and _active_interactable == reactor_visual and reactor_visual != null and reactor_visual.core_grid != null and player != null:
+	if not in_core and resolved == Vector2i(-1, -1) and _active_interactable == reactor_visual and reactor_visual != null and reactor_visual.core_grid != null and player != null:
 		var prefer_empty := fuel_handling != null and fuel_handling.is_carrying()
 		resolved = reactor_visual.core_grid.find_nearest_slot_to_world_pos(
 			player.global_position,
@@ -220,8 +230,8 @@ func _update_core_slot_target() -> void:
 		reactor_visual.core_grid.set_highlighted_slot(_target_slot)
 
 
-func _raycast_core_slot() -> Vector2i:
-	if camera_controller == null or reactor_visual == null:
+func _raycast_core_slot(override_mouse_pos: Vector2 = Vector2(-1.0, -1.0)) -> Vector2i:
+	if camera_controller == null or reactor_visual == null or reactor_visual.core_grid == null:
 		return Vector2i(-1, -1)
 	if reactor_visual.current_view_mode == NuScaleReactor3D.ViewMode.NORMAL:
 		return Vector2i(-1, -1)
@@ -234,20 +244,32 @@ func _raycast_core_slot() -> Vector2i:
 	# Prevent 3D core slot hover/click-through when cursor is over any interactive UI control/panel
 	if viewport.gui_get_hovered_control() != null:
 		return Vector2i(-1, -1)
-	var mouse_pos := viewport.get_mouse_position()
+
+	var mouse_pos := override_mouse_pos if override_mouse_pos.x >= 0.0 else viewport.get_mouse_position()
 	var ray_origin := cam.project_ray_origin(mouse_pos)
-	var ray_end := ray_origin + cam.project_ray_normal(mouse_pos) * 50.0
-	var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	var ray_dir := cam.project_ray_normal(mouse_pos)
+	var carrying := fuel_handling != null and fuel_handling.is_carrying()
+
+	# When carrying fuel (placing into empty flat slots), use exact analytical ray-to-slot-plane intersection
+	# so the hovered/clicked slot aligns pixel-for-pixel with the visible blue slot square from every camera angle!
+	if carrying:
+		var plane_hit := reactor_visual.core_grid.pick_slot_from_ray(ray_origin, ray_dir)
+		if plane_hit != Vector2i(-1, -1):
+			return plane_hit
+
+	# When empty-handed (inspecting/unloading tall loaded fuel assemblies), check occupied 3D colliders first
+	var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_origin + ray_dir * 50.0)
 	query.collide_with_areas = true
 	query.collide_with_bodies = false
-	query.collision_mask = 8 # Layer 4: Core Grid slots
+	query.collision_mask = 8 # Layer 4: Core Grid slots (thin when empty, tall only when occupied)
 	var hit := cam.get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return Vector2i(-1, -1)
-	var collider: Object = hit.get("collider", null)
-	if collider != null and collider.has_meta("slot_coord"):
-		return collider.get_meta("slot_coord") as Vector2i
-	return Vector2i(-1, -1)
+	if not hit.is_empty():
+		var collider: Object = hit.get("collider", null)
+		if collider != null and collider.has_meta("slot_coord"):
+			return collider.get_meta("slot_coord") as Vector2i
+
+	# Seamless fallback to analytical slot plane (covers slot border seams with zero dead gaps)
+	return reactor_visual.core_grid.pick_slot_from_ray(ray_origin, ray_dir)
 
 
 func _update_prompt() -> void:

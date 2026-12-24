@@ -53,3 +53,42 @@ func test_arbitrary_custom_topology_supported() -> Array:
 	if custom.get_slot_label(Vector2i(2, 1)) != "B3":
 		errors.append("Expected B3 label, got %s" % custom.get_slot_label(Vector2i(2, 1)))
 	return errors
+
+
+func test_oblique_ray_slot_picking_zero_parallax() -> Array:
+	## Verifies CoreGrid.pick_slot_from_ray hits all 37 NuScale slots accurately from oblique camera angles
+	## (-72 deg Core View and -44 deg Isometric View) with zero parallax shift.
+	var errors: Array = []
+	var def := load("res://data/reactors/nuscale_smr.tres") as ReactorDefinition
+	var grid := CoreGrid.new()
+	grid.position = Vector3(3.2, 0.75, 0.0)
+	grid.build_from_topology(def.topology)
+
+	var camera_positions: Array[Vector3] = [
+		Vector3(3.2 - 1.1, 6.4, 2.0),   # Oblique Core View (~-72 deg, yaw -28 deg)
+		Vector3(3.2 - 4.2, 8.5, 7.6),   # Oblique Isometric View (~-44 deg)
+	]
+
+	for cam_pos in camera_positions:
+		for coord in def.topology.get_valid_coords():
+			var local_target := def.topology.coord_to_local_position(coord, CoreGrid.SLOT_TOP_Y)
+			var world_target := grid.transform * local_target
+			var ray_dir := (world_target - cam_pos).normalized()
+			var picked := grid.pick_slot_from_ray(cam_pos, ray_dir)
+			if picked != coord:
+				errors.append("Oblique ray from %s aimed at %s (%s) picked %s instead" % [
+					str(cam_pos),
+					def.topology.get_slot_label(coord),
+					str(coord),
+					str(picked),
+				])
+				break
+
+		# Verify masked corner baffle cell returns INVALID (-1, -1)
+		var corner_world := grid.transform * def.topology.coord_to_local_position(Vector2i(0, 1), CoreGrid.SLOT_TOP_Y)
+		var corner_pick := grid.pick_slot_from_ray(cam_pos, (corner_world - cam_pos).normalized())
+		if corner_pick != Vector2i(-1, -1):
+			errors.append("Masked corner (0,1) should return (-1,-1), got %s" % str(corner_pick))
+
+	grid.free()
+	return errors

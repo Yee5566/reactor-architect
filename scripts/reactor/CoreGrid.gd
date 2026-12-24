@@ -4,9 +4,12 @@ extends Node3D
 ## Features a machined dark-gunmetal Lower Core Support Plate, PWR Core Baffle Former blocks
 ## around the cruciform core perimeter, bold coordinate labels, and 5 physics display modes.
 
+const SLOT_TOP_Y: float = 0.038
+const EMPTY_LABEL_Y: float = 0.085
+
 var topology: CoreTopologyDefinition
 
-var _slot_nodes: Dictionary = {} ## Vector2i -> Dictionary {root, base_mat, highlight, label, area, bar, bar_mat}
+var _slot_nodes: Dictionary = {} ## Vector2i -> Dictionary {root, base_mat, highlight, label, area, col, bar, bar_mat}
 var _assembly_visuals: Dictionary = {} ## Vector2i -> FuelAssembly
 var _highlighted_coord: Vector2i = Vector2i(-1, -1)
 var _selected_coord: Vector2i = Vector2i(-1, -1)
@@ -16,8 +19,10 @@ var _shared_base_mesh: BoxMesh
 var _shared_socket_rim_mesh: BoxMesh
 var _shared_frame_mesh: BoxMesh
 var _shared_bar_mesh: BoxMesh
-var _shared_slot_shape: BoxShape3D
+var _shared_empty_slot_shape: BoxShape3D
+var _shared_occupied_slot_shape: BoxShape3D
 var _shared_highlight_mat: StandardMaterial3D
+var _shared_selected_mat: StandardMaterial3D
 var _shared_rim_mat: StandardMaterial3D
 
 var _vis_mode: HeatmapRenderer.DisplayMode = HeatmapRenderer.DisplayMode.FUEL_TYPE
@@ -45,14 +50,23 @@ func build_from_topology(p_topology: CoreTopologyDefinition) -> void:
 	_shared_bar_mesh = BoxMesh.new()
 	_shared_bar_mesh.size = Vector3(pad_size * 0.64, 1.0, pad_size * 0.64)
 
-	_shared_slot_shape = BoxShape3D.new()
-	_shared_slot_shape.size = Vector3(topology.slot_pitch * 0.94, 1.4, topology.slot_pitch * 0.94)
+	_shared_empty_slot_shape = BoxShape3D.new()
+	_shared_empty_slot_shape.size = Vector3(pad_size, 0.08, pad_size)
+
+	_shared_occupied_slot_shape = BoxShape3D.new()
+	_shared_occupied_slot_shape.size = Vector3(0.30, 1.28, 0.30)
 
 	_shared_highlight_mat = StandardMaterial3D.new()
 	_shared_highlight_mat.albedo_color = Color(0.20, 0.96, 1.0, 1.0)
 	_shared_highlight_mat.emission_enabled = true
 	_shared_highlight_mat.emission = Color(0.18, 0.92, 1.0, 1.0)
 	_shared_highlight_mat.emission_energy_multiplier = 1.45
+
+	_shared_selected_mat = StandardMaterial3D.new()
+	_shared_selected_mat.albedo_color = Color(1.0, 0.84, 0.24, 1.0)
+	_shared_selected_mat.emission_enabled = true
+	_shared_selected_mat.emission = Color(0.95, 0.74, 0.16, 1.0)
+	_shared_selected_mat.emission_energy_multiplier = 0.95
 
 	_shared_rim_mat = StandardMaterial3D.new()
 	_shared_rim_mat.albedo_color = Color(0.28, 0.35, 0.44, 1.0)
@@ -218,7 +232,7 @@ func apply_visualization(
 			base_mat.emission_enabled = true
 			base_mat.emission = col
 			base_mat.emission_energy_multiplier = 0.22
-			lbl.position.y = 1.44 if has_asm else 0.22
+			lbl.position.y = 1.44 if has_asm else EMPTY_LABEL_Y
 		elif mode == HeatmapRenderer.DisplayMode.RELATIVE_FLUX:
 			var flux := float(result.relative_flux.get(coord, 0.0))
 			var t := HeatmapRenderer.normalize_value(flux, 0.0, 1.0 if fixed_scale else max_v)
@@ -229,7 +243,7 @@ func apply_visualization(
 			base_mat.emission_enabled = true
 			base_mat.emission = col
 			base_mat.emission_energy_multiplier = 0.25 if has_asm else 0.16
-			lbl.position.y = 1.44 if has_asm else 0.22
+			lbl.position.y = 1.44 if has_asm else EMPTY_LABEL_Y
 		elif mode == HeatmapRenderer.DisplayMode.RELATIVE_POWER:
 			var pwr := float(result.relative_power.get(coord, 0.0))
 			if pwr > 1e-6:
@@ -245,7 +259,7 @@ func apply_visualization(
 				if is_instance_valid(asm):
 					asm.set_heatmap_color(Color(0.42, 0.46, 0.52, 1.0), 0.0)
 				base_mat.albedo_color = Color(0.14, 0.42, 0.58, 1.0) # Water moderator empty slot
-			lbl.position.y = 1.44 if has_asm else 0.22
+			lbl.position.y = 1.44 if has_asm else EMPTY_LABEL_Y
 		elif mode == HeatmapRenderer.DisplayMode.POWER_BARS_3D:
 			var pwr := float(result.relative_power.get(coord, 0.0))
 			if pwr > 1e-6:
@@ -266,34 +280,39 @@ func apply_visualization(
 				if is_instance_valid(asm):
 					asm.set_heatmap_color(Color(0.42, 0.46, 0.52, 1.0), 0.0)
 				base_mat.albedo_color = Color(0.14, 0.42, 0.58, 1.0)
-				lbl.position.y = 1.44 if has_asm else 0.22
+				lbl.position.y = 1.44 if has_asm else EMPTY_LABEL_Y
 
 
 func set_highlighted_slot(coord: Vector2i) -> void:
 	if _highlighted_coord == coord:
 		return
-	if _slot_nodes.has(_highlighted_coord):
-		var prev_hl := _slot_nodes[_highlighted_coord]["highlight"] as MeshInstance3D
-		if is_instance_valid(prev_hl):
-			prev_hl.visible = (_highlighted_coord == _selected_coord)
+	var prev := _highlighted_coord
 	_highlighted_coord = coord
-	if _slot_nodes.has(_highlighted_coord):
-		var next_hl := _slot_nodes[_highlighted_coord]["highlight"] as MeshInstance3D
-		if is_instance_valid(next_hl):
-			next_hl.visible = true
+	_update_slot_highlight_visual(prev)
+	_update_slot_highlight_visual(_highlighted_coord)
 
 
 func set_selected_slot(coord: Vector2i) -> void:
 	var old := _selected_coord
 	_selected_coord = coord
-	if _slot_nodes.has(old):
-		var old_hl := _slot_nodes[old]["highlight"] as MeshInstance3D
-		if is_instance_valid(old_hl):
-			old_hl.visible = (old == _highlighted_coord)
-	if _slot_nodes.has(_selected_coord):
-		var hl := _slot_nodes[_selected_coord]["highlight"] as MeshInstance3D
-		if is_instance_valid(hl):
-			hl.visible = true
+	_update_slot_highlight_visual(old)
+	_update_slot_highlight_visual(_selected_coord)
+
+
+func _update_slot_highlight_visual(coord: Vector2i) -> void:
+	if not _slot_nodes.has(coord):
+		return
+	var hl := _slot_nodes[coord]["highlight"] as MeshInstance3D
+	if not is_instance_valid(hl):
+		return
+	if coord == _highlighted_coord:
+		hl.material_override = _shared_highlight_mat
+		hl.visible = true
+	elif coord == _selected_coord:
+		hl.material_override = _shared_selected_mat
+		hl.visible = true
+	else:
+		hl.visible = false
 
 
 func set_labels_visible(show_labels: bool) -> void:
@@ -322,6 +341,35 @@ func get_slot_world_position(coord: Vector2i) -> Vector3:
 	if _slot_nodes.has(coord):
 		return (_slot_nodes[coord]["root"] as Node3D).global_position
 	return global_position
+
+
+func pick_slot_from_ray(ray_origin: Vector3, ray_dir: Vector3) -> Vector2i:
+	## Exact analytical ray intersection against the CoreGrid slot top plane (local y = SLOT_TOP_Y).
+	## Eliminates oblique-camera parallax caused by tall empty-slot collision volumes.
+	if topology == null or topology.slot_pitch <= 0.0:
+		return Vector2i(-1, -1)
+	var xform := global_transform if is_inside_tree() else transform
+	var inv_xform := xform.affine_inverse()
+	var local_origin := inv_xform * ray_origin
+	var local_dir := (inv_xform.basis * ray_dir).normalized()
+	if absf(local_dir.y) < 1e-5:
+		return Vector2i(-1, -1)
+	var t := (SLOT_TOP_Y - local_origin.y) / local_dir.y
+	if t <= 0.0:
+		return Vector2i(-1, -1)
+	var hit_local := local_origin + local_dir * t
+	var half_x := (float(topology.cols) - 1.0) * 0.5
+	var half_z := (float(topology.rows) - 1.0) * 0.5
+	var fx := hit_local.x / topology.slot_pitch + half_x
+	var fz := hit_local.z / topology.slot_pitch + half_z
+	var col := int(round(fx))
+	var row := int(round(fz))
+	if absf(fx - float(col)) > 0.5 or absf(fz - float(row)) > 0.5:
+		return Vector2i(-1, -1)
+	var coord := Vector2i(col, row)
+	if topology.is_valid_slot(coord):
+		return coord
+	return Vector2i(-1, -1)
 
 
 func _create_slot_visual(coord: Vector2i) -> void:
@@ -372,12 +420,13 @@ func _create_slot_visual(coord: Vector2i) -> void:
 	lbl.modulate = Color(0.97, 0.99, 1.0, 1.0)
 	lbl.outline_modulate = Color(0.05, 0.10, 0.18, 1.0)
 	lbl.shaded = false
+	lbl.render_priority = 2
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.position = Vector3(0.0, 0.22, 0.0)
+	lbl.position = Vector3(0.0, EMPTY_LABEL_Y, 0.0)
 	lbl.visible = _labels_visible
 	slot_root.add_child(lbl)
 
-	# Raycast pickable area (Layer 4 -> bit 8)
+	# Raycast pickable area (Layer 4 -> bit 8); starts thin for empty slot, expands only when fuel is loaded
 	var area := Area3D.new()
 	area.name = "PickArea"
 	area.collision_layer = 8
@@ -385,8 +434,8 @@ func _create_slot_visual(coord: Vector2i) -> void:
 	area.set_meta("slot_coord", coord)
 	area.set_meta("core_grid", self)
 	var col := CollisionShape3D.new()
-	col.shape = _shared_slot_shape
-	col.position = Vector3(0.0, 0.7, 0.0)
+	col.shape = _shared_empty_slot_shape
+	col.position = Vector3(0.0, 0.0, 0.0)
 	area.add_child(col)
 	slot_root.add_child(area)
 
@@ -398,6 +447,7 @@ func _create_slot_visual(coord: Vector2i) -> void:
 		"bar_mat": bar_mat,
 		"label": lbl,
 		"area": area,
+		"col": col,
 	}
 
 
@@ -407,9 +457,17 @@ func _refresh_slot_base_color(coord: Vector2i, occupied: bool) -> void:
 	var mat := _slot_nodes[coord]["base_mat"] as StandardMaterial3D
 	if mat != null:
 		mat.albedo_color = Color(0.14, 0.28, 0.38, 1.0) if occupied else Color(0.15, 0.45, 0.62, 1.0)
+	var col := _slot_nodes[coord].get("col", null) as CollisionShape3D
+	if is_instance_valid(col):
+		if occupied:
+			col.shape = _shared_occupied_slot_shape
+			col.position = Vector3(0.0, 0.66, 0.0)
+		else:
+			col.shape = _shared_empty_slot_shape
+			col.position = Vector3(0.0, 0.0, 0.0)
 	var lbl := _slot_nodes[coord]["label"] as Label3D
 	if is_instance_valid(lbl):
-		lbl.position.y = 1.44 if occupied else 0.22
+		lbl.position.y = 1.44 if occupied else EMPTY_LABEL_Y
 
 
 func _clear_all_visuals() -> void:

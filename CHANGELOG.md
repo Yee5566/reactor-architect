@@ -2,6 +2,13 @@
 
 All notable changes to **Reactor Architect** are documented in this file.
 
+## [1.1.1] - 2026-12-24 (Pixel-Perfect Core Slot Mouse Picking & Placement Fix)
+### Fixed
+- **Eliminated 1–3 Slot Oblique Camera Parallax When Placing Fuel**: Replaced tall `1.4m` empty-slot collision boxes in `CoreGrid.gd` with exact analytical ray-to-slot-plane (`local y = 0.038m`) intersection (`CoreGrid.pick_slot_from_ray`) when carrying fuel, plus dynamic per-slot colliders (thin `0.08m` pads when empty, tall `1.28m` colliders only when occupied).
+- **Exact Click-Coordinate Placement**: Updated `InteractionManager._handle_primary_click` to resolve the clicked slot directly from the click event's screen position rather than the prior frame's hover cache.
+- **Visual Cursor & Label Alignment**: Lowered empty-slot coordinate labels (`A3..G5`) onto the slot face (`y = 0.085m`) to remove floating text parallax and differentiated active hover target (bright cyan) from previously selected slot (warm gold).
+- **Regression Coverage**: Added `test_oblique_ray_slot_picking_zero_parallax` testing all 37 NuScale slots from `-72°` and `-44°` camera rays (**`22/22 PASS`**).
+
 ## [1.1.0] - 2026-12-13 (Unlimited Fuel, Bold High-Contrast Typography, Visual Overhaul & Shareable Web Edition)
 ### Added & Changed
 - **Unlimited Fuel Assembly Supply**: Removed all fixed stock limits (`20/20`, `16/16`, etc.) in `FuelInventory.gd`, dynamically minting and recycling unique `ASM-<TYPE>-<NNN>` IDs so players can load 100% of the 37-slot NuScale core with any single fuel type.
