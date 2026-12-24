@@ -1,0 +1,19 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/CameraController.gd" id="1_cam"]
+
+[node name="CameraRig" type="Node3D"]
+script = ExtResource("1_cam")
+
+[node name="PitchPivot" type="Node3D" parent="."]
+
+[node name="SpringArm3D" type="SpringArm3D" parent="PitchPivot"]
+collision_mask = 1
+spring_length = 11.5
+margin = 0.35
+
+[node name="Camera3D" type="Camera3D" parent="PitchPivot/SpringArm3D"]
+current = true
+fov = 45.0
+near = 0.1
+far = 120.0

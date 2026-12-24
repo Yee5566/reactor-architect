@@ -1,0 +1,45 @@
+[gd_resource type="Resource" script_class="ReactorDefinition" load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/reactor/ReactorDefinition.gd" id="1_reactordef"]
+[ext_resource type="Script" path="res://scripts/reactor/CoreTopologyDefinition.gd" id="2_topology"]
+[ext_resource type="Resource" path="res://data/fuels/fuel_l.tres" id="3_fuel_l"]
+[ext_resource type="Resource" path="res://data/fuels/fuel_m.tres" id="4_fuel_m"]
+[ext_resource type="Resource" path="res://data/fuels/fuel_h.tres" id="5_fuel_h"]
+[ext_resource type="Resource" path="res://data/fuels/fuel_ba.tres" id="6_fuel_ba"]
+[ext_resource type="Resource" path="res://data/fuels/dummy.tres" id="7_dummy"]
+
+[sub_resource type="Resource" id="Resource_nuscale_37_topology"]
+script = ExtResource("2_topology")
+topology_id = &"nuscale_7x7_37slots"
+geometry_kind = &"SQUARE_GRID"
+rows = 7
+cols = 7
+slot_pitch = 0.42
+cell_mask = PackedInt32Array(0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0)
+
+[resource]
+script = ExtResource("1_reactordef")
+reactor_id = &"nuscale_smr_edu"
+display_name_key = "REACTOR_NUSCALE_7X7"
+reactor_category = &"INTEGRAL_PWR"
+topology = SubResource("Resource_nuscale_37_topology")
+fuel_catalog = Array[Resource]([ExtResource("3_fuel_l"), ExtResource("4_fuel_m"), ExtResource("5_fuel_h"), ExtResource("6_fuel_ba"), ExtResource("7_dummy")])
+initial_fuel_quantities = {
+&"DUMMY": 12,
+&"FUEL_BA": 16,
+&"FUEL_H": 20,
+&"FUEL_L": 20,
+&"FUEL_M": 20
+}
+reactor_scene_path = "res://scenes/reactor/NuScaleReactor3D.tscn"
+physics_adapter_id = &"toy_2d_diffusion_v1"
+physics_params = {
+"boundary_leakage": 0.15,
+"max_iterations": 250,
+"tolerance": 1e-06
+}
+thermal_adapter_id = &"lumped_natural_circ_v1"
+thermal_params = {
+"decay_heat_fraction": 0.07,
+"nominal_coolant_index": 1.0
+}

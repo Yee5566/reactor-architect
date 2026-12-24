@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>Reactor Architect 核反應器架構師 | 3D SMR 模擬遊戲</title>
+		<meta name="description" content="3D Q版 NuScale SMR 核反應器爐心設計、中子通量分析與運轉模擬教育遊戲 — 免安裝瀏覽器直接遊玩！">
+		<meta property="og:title" content="Reactor Architect 核反應器架構師 (3D Web 版)">
+		<meta property="og:description" content="親手配置 37 格 NuScale SMR 爐心燃料與水慢化劑，計算 k-effective 與功率尖峰因數 (PPF)，挑戰起爐運轉與 SCRAM 衰變熱冷卻！">
+		<meta property="og:type" content="website">
+		<style>
+* {
+	box-sizing: border-box;
+}
+
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	width: 100%;
+	height: 100%;
+}
+
+body {
+	color: #eef6ff;
+	background-color: #0b121c;
+	overflow: hidden;
+	touch-action: none;
+	font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", sans-serif;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+/* Floating Fullscreen Pill (sits cleanly in the open top-center gap between HUD cards) */
+#web-toolbar {
+	position: fixed;
+	top: 10px;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 15;
+	display: flex;
+	gap: 8px;
+	pointer-events: auto;
+}
+
+.web-pill-btn {
+	background: rgba(11, 20, 32, 0.86);
+	color: #d8f3ff;
+	border: 1px solid rgba(76, 166, 224, 0.65);
+	border-radius: 999px;
+	padding: 5px 13px;
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.3px;
+	cursor: pointer;
+	backdrop-filter: blur(6px);
+	box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38);
+	transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.web-pill-btn:hover {
+	background: rgba(24, 52, 82, 0.95);
+	border-color: #6ce0ff;
+	color: #ffffff;
+}
+
+.web-pill-btn:active {
+	transform: scale(0.97);
+}
+
+/* Branded Reactor Loading Screen */
+#status {
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	background: radial-gradient(circle at 50% 38%, #132840 0%, #09111b 70%);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	padding: 24px;
+	transition: opacity 0.35s ease;
+}
+
+.loader-card {
+	width: min(520px, 92vw);
+	background: rgba(12, 22, 35, 0.92);
+	border: 1px solid rgba(74, 168, 232, 0.45);
+	border-top: 3px solid #2ec4ff;
+	border-radius: 16px;
+	padding: 28px 28px 24px;
+	box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+	text-align: center;
+}
+
+.core-ring {
+	width: 64px;
+	height: 64px;
+	margin: 0 auto 14px;
+	border-radius: 50%;
+	border: 4px solid rgba(46, 196, 255, 0.22);
+	border-top-color: #36d6ff;
+	border-right-color: #4ef2b8;
+	animation: spin 1.15s linear infinite;
+	box-shadow: 0 0 22px rgba(46, 196, 255, 0.35);
+}
+
+@keyframes spin {
+	to { transform: rotate(360deg); }
+}
+
+.loader-title {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 800;
+	color: #f4fbff;
+	letter-spacing: 0.5px;
+}
+
+.loader-sub {
+	margin: 6px 0 18px;
+	font-size: 13px;
+	color: #9ec5e2;
+}
+
+.progress-track {
+	width: 100%;
+	height: 12px;
+	background: rgba(255, 255, 255, 0.08);
+	border-radius: 999px;
+	overflow: hidden;
+	border: 1px solid rgba(90, 175, 235, 0.3);
+}
+
+#status-bar-fill {
+	height: 100%;
+	width: 8%;
+	background: linear-gradient(90deg, #1ca3ec 0%, #39e5b6 100%);
+	border-radius: 999px;
+	transition: width 0.15s ease;
+	box-shadow: 0 0 12px rgba(57, 229, 182, 0.55);
+}
+
+#status-label {
+	margin-top: 10px;
+	font-size: 13px;
+	font-weight: 700;
+	color: #bfe8ff;
+}
+
+.controls-mini {
+	margin-top: 18px;
+	padding-top: 14px;
+	border-top: 1px solid rgba(130, 180, 220, 0.18);
+	font-size: 12px;
+	color: #9ab6cc;
+	line-height: 1.6;
+}
+
+.controls-mini kbd {
+	background: rgba(235, 245, 255, 0.92);
+	color: #0b1524;
+	border-radius: 4px;
+	padding: 1px 6px;
+	font-weight: 800;
+	font-size: 11px;
+	margin: 0 2px;
+}
+
+#status-notice {
+	display: none;
+	margin-top: 14px;
+	background-color: #4c222b;
+	border-radius: 8px;
+	border: 1px solid #b8475c;
+	color: #ffeef1;
+	font-size: 13px;
+	line-height: 1.45;
+	padding: 12px;
+	text-align: left;
+}
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<div id="web-toolbar">
+			<button id="btn-fullscreen" class="web-pill-btn" type="button" title="切換全螢幕遊玩">⛶ 全螢幕遊玩</button>
+		</div>
+
+		<canvas id="canvas">
+			您的瀏覽器不支援 HTML5 Canvas / WebGL 2.0。
+		</canvas>
+
+		<noscript>
+			請啟用 JavaScript 以執行 Reactor Architect 3D 網頁版。
+		</noscript>
+
+		<div id="status">
+			<div class="loader-card">
+				<div class="core-ring"></div>
+				<h1 class="loader-title">Reactor Architect 核反應器架構師</h1>
+				<p class="loader-sub">3D NuScale SMR 爐心設計與物理模擬教育遊戲</p>
+				<div class="progress-track">
+					<div id="status-bar-fill"></div>
+				</div>
+				<div id="status-label">正在啟動 3D 反應器引擎...</div>
+				<div id="status-notice"></div>
+				<div class="controls-mini">
+					<kbd>WASD</kbd> 移動 ｜ <kbd>E</kbd> 拿取燃料／進爐心 ｜ <kbd>F</kbd> 放置 ｜ <kbd>Q</kbd> 退出爐心 ｜ <kbd>右鍵</kbd> 旋轉視角
+				</div>
+			</div>
+		</div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const canvas = document.getElementById('canvas');
+	const statusOverlay = document.getElementById('status');
+	const statusBarFill = document.getElementById('status-bar-fill');
+	const statusLabel = document.getElementById('status-label');
+	const statusNotice = document.getElementById('status-notice');
+	const btnFullscreen = document.getElementById('btn-fullscreen');
+
+	canvas.addEventListener('pointerdown', () => {
+		canvas.focus();
+	});
+
+	btnFullscreen.addEventListener('click', () => {
+		if (!document.fullscreenElement) {
+			document.documentElement.requestFullscreen().catch(() => {});
+		} else {
+			document.exitFullscreen().catch(() => {});
+		}
+		canvas.focus();
+	});
+
+	document.addEventListener('fullscreenchange', () => {
+		btnFullscreen.textContent = document.fullscreenElement ? '⛶ 退出全螢幕' : '⛶ 全螢幕遊玩';
+	});
+
+	let initializing = true;
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		text.split('\n').forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+		statusNotice.style.display = 'block';
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('啟動 WebGL 引擎時發生未知錯誤。');
+		}
+		statusLabel.textContent = '載入失敗';
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		const missingMsg = '您的瀏覽器缺少執行 WebGL 2.0 遊戲所需的功能：\n';
+		displayFailureNotice(missingMsg + missing.join('\n'));
+	} else {
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					const pct = Math.min(100, Math.round((current / total) * 100));
+					statusBarFill.style.width = pct + '%';
+					const mbCur = (current / (1024 * 1024)).toFixed(1);
+					const mbTot = (total / (1024 * 1024)).toFixed(1);
+					statusLabel.textContent = `載入 3D 場景與字型資源中... ${pct}% (${mbCur} / ${mbTot} MB)`;
+				} else {
+					statusLabel.textContent = '正在初始化反應器模擬引擎...';
+				}
+			},
+		}).then(() => {
+			initializing = false;
+			statusBarFill.style.width = '100%';
+			statusOverlay.style.opacity = '0';
+			setTimeout(() => {
+				statusOverlay.remove();
+				canvas.focus();
+			}, 360);
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>

@@ -1,0 +1,31 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/Main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/reactor/ReactorController.gd" id="2_reactor_ctrl"]
+[ext_resource type="PackedScene" path="res://scenes/world/PowerPlantWorld.tscn" id="3_world"]
+[ext_resource type="PackedScene" path="res://scenes/player/PlayerEngineer.tscn" id="4_player"]
+[ext_resource type="PackedScene" path="res://scenes/player/CameraRig.tscn" id="5_cam"]
+[ext_resource type="Script" path="res://scripts/inventory/FuelHandling.gd" id="6_handling"]
+[ext_resource type="Script" path="res://scripts/interaction/InteractionManager.gd" id="7_interact"]
+[ext_resource type="PackedScene" path="res://scenes/ui/MainHUD.tscn" id="8_hud"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="ReactorController" type="Node" parent="."]
+script = ExtResource("2_reactor_ctrl")
+
+[node name="PowerPlantWorld" parent="." instance=ExtResource("3_world")]
+
+[node name="PlayerEngineer" parent="." instance=ExtResource("4_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.2, 0.1, 3.2)
+
+[node name="CameraRig" parent="." instance=ExtResource("5_cam")]
+
+[node name="FuelHandling" type="Node" parent="."]
+script = ExtResource("6_handling")
+
+[node name="InteractionManager" type="Node" parent="."]
+script = ExtResource("7_interact")
+
+[node name="MainHUD" parent="." instance=ExtResource("8_hud")]

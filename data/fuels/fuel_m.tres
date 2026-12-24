@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="FuelDefinition" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/fuel/FuelDefinition.gd" id="1_fueldef"]
+[ext_resource type="Script" path="res://scripts/data/FictionalMaterialProfile.gd" id="2_matprof"]
+
+[sub_resource type="Resource" id="Resource_mat_fuel_m"]
+script = ExtResource("2_matprof")
+profile_id = &"PROF_FUEL_M"
+category = &"FUEL"
+diffusion_coeff = 1.0
+absorption_coeff = 0.46
+nu_fission_coeff = 0.68
+power_weight = 1.0
+
+[resource]
+script = ExtResource("1_fueldef")
+fuel_type_id = &"FUEL_M"
+display_name_key = "FUEL_M_NAME"
+rack_label_key = "FUEL_M_RACK"
+description_key = "FUEL_M_DESC"
+educational_enrichment_pct = 3.5
+display_color = Color(0.98, 0.753, 0.176, 1)
+accent_color = Color(0.66, 0.47, 0.05, 1)
+material_category = &"FUEL"
+material_profile_id = &"PROF_FUEL_M"
+material_profile = SubResource("Resource_mat_fuel_m")
+default_inventory_quantity = 20
+purchase_cost = 140
+initial_burnup_state = 0.0
+compatible_reactors = Array[StringName]([&"INTEGRAL_PWR"])

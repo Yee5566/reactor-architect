@@ -1,0 +1,25 @@
+name: Pull Request Automated Tests (Godot 4.4.1)
+
+on:
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: "4.4.1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.4.1-stable Headless
+        run: |
+          curl -sSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o godot.zip
+          unzip -q godot.zip
+          chmod +x Godot_v${GODOT_VERSION}-stable_linux.x86_64
+
+      - name: Import Assets & Run Automated Test Suite
+        run: |
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path . --import --quit
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path . -s res://tests/test_runner.gd

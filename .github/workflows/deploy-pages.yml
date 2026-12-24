@@ -1,0 +1,57 @@
+name: Build & Deploy Reactor Architect WebGL to GitHub Pages
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: "4.4.1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.4.1-stable & Web Export Templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          curl -sSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o godot.zip
+          unzip -q godot.zip
+          chmod +x Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          curl -sSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o templates.tpz
+          unzip -q templates.tpz
+          mv templates/web_nothreads_release.zip ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          mv templates/web_nothreads_debug.zip ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+
+      - name: Import Assets, Run Automated Tests & Export WebGL 2.0 Build
+        run: |
+          mkdir -p builds/web
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path . --import --quit
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path . -s res://tests/test_runner.gd
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path . --export-release "Web" "builds/web/index.html"
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload WebGL Build Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "./builds/web"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

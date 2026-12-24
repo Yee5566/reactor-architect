@@ -1,0 +1,311 @@
+class_name InteractionManager
+extends Node
+## Detects proximity interactables and 3D core slot raycasts, routing player input to FuelHandling and UI.
+## Supports E (pick up / interact / enter core loading), F (place / return), Q (exit core loading),
+## V (cycle reactor view mode), Tab (toggle Core View), and Esc (close / exit).
+
+signal prompt_changed(prompt_text: String)
+signal slot_selected(coord: Vector2i)
+signal control_console_requested()
+signal cancel_requested()
+
+var player: PlayerController
+var camera_controller: CameraController
+var reactor_controller: ReactorController
+var reactor_visual: NuScaleReactor3D
+var fuel_handling: FuelHandling
+
+var _nearby_interactables: Array[Node] = []
+var _active_interactable: Node = null
+var _hovered_slot: Vector2i = Vector2i(-1, -1)
+var _target_slot: Vector2i = Vector2i(-1, -1)
+var _last_prompt: String = ""
+
+
+func setup(
+	p_player: PlayerController,
+	p_camera: CameraController,
+	p_reactor_ctrl: ReactorController,
+	p_reactor_vis: NuScaleReactor3D,
+	p_fuel_handling: FuelHandling
+) -> void:
+	player = p_player
+	camera_controller = p_camera
+	reactor_controller = p_reactor_ctrl
+	reactor_visual = p_reactor_vis
+	fuel_handling = p_fuel_handling
+
+	if player != null and player.interaction_area != null:
+		if not player.interaction_area.area_entered.is_connected(_on_area_entered):
+			player.interaction_area.area_entered.connect(_on_area_entered)
+		if not player.interaction_area.area_exited.is_connected(_on_area_exited):
+			player.interaction_area.area_exited.connect(_on_area_exited)
+
+
+func _process(_delta: float) -> void:
+	_update_active_interactable()
+	_update_core_slot_target()
+	_update_prompt()
+
+
+func _input(event: InputEvent) -> void:
+	# Intercept Tab before Godot GUI ui_focus_next consumes it when panels/buttons are visible
+	if event is InputEventKey and not (event as InputEventKey).echo:
+		if event.is_action_pressed("toggle_analysis"):
+			toggle_core_analysis_view()
+			get_viewport().set_input_as_handled()
+			return
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("cycle_view_mode"):
+		if reactor_visual != null:
+			reactor_visual.cycle_view_mode()
+		return
+
+	# Dedicated Q key exits Core Loading / Analysis view cleanly
+	if event.is_action_pressed("exit_core_view"):
+		if camera_controller != null and camera_controller.is_core_view:
+			exit_core_analysis_view()
+		return
+
+	if event.is_action_pressed("cancel"):
+		if camera_controller != null and camera_controller.is_core_view:
+			exit_core_analysis_view()
+		cancel_requested.emit()
+		return
+
+	if event.is_action_pressed("interact"):
+		_handle_interact_action()
+		return
+
+	if event.is_action_pressed("place_fuel"):
+		_handle_place_action()
+		return
+
+	if event.is_action_pressed("select_primary"):
+		_handle_primary_click()
+		return
+
+
+func enter_core_analysis_view() -> void:
+	if camera_controller == null:
+		return
+	camera_controller.set_core_view(true)
+	if player != null:
+		player.movement_locked = true
+	if reactor_visual != null:
+		reactor_visual.set_view_mode(NuScaleReactor3D.ViewMode.ANALYSIS)
+
+
+func exit_core_analysis_view() -> void:
+	if camera_controller == null:
+		return
+	camera_controller.set_core_view(false)
+	if player != null:
+		player.movement_locked = false
+
+
+func toggle_core_analysis_view() -> void:
+	if camera_controller == null:
+		return
+	if camera_controller.is_core_view:
+		exit_core_analysis_view()
+	else:
+		enter_core_analysis_view()
+
+
+func _handle_interact_action() -> void:
+	if fuel_handling == null:
+		return
+
+	# Priority 1: Control Room console
+	if _active_interactable is ControlConsole:
+		control_console_requested.emit()
+		return
+
+	# Priority 2: Fuel Storage Rack (pick up when empty-handed, or return when carrying)
+	if _active_interactable is FuelStorageRack:
+		var rack := _active_interactable as FuelStorageRack
+		if not fuel_handling.is_carrying():
+			fuel_handling.pick_up_from_storage(rack.fuel_type_id)
+		else:
+			fuel_handling.return_carried_to_storage()
+		return
+
+	# Priority 3: In Core View, E unloads an occupied targeted slot when empty-handed
+	if camera_controller != null and camera_controller.is_core_view:
+		if _target_slot != Vector2i(-1, -1) and not fuel_handling.is_carrying() and reactor_controller.core_state.is_slot_occupied(_target_slot):
+			fuel_handling.unload_from_core_to_hands(_target_slot)
+			slot_selected.emit(_target_slot)
+		return
+
+	# Priority 4: Near the reactor outside Core View -> enter Core Loading View (exit via Q)
+	if _active_interactable == reactor_visual:
+		enter_core_analysis_view()
+		return
+
+	if _target_slot != Vector2i(-1, -1):
+		if not fuel_handling.is_carrying() and reactor_controller.core_state.is_slot_occupied(_target_slot):
+			fuel_handling.unload_from_core_to_hands(_target_slot)
+			slot_selected.emit(_target_slot)
+
+
+func _handle_place_action() -> void:
+	if fuel_handling == null or not fuel_handling.is_carrying():
+		return
+
+	if _active_interactable is FuelStorageRack:
+		fuel_handling.return_carried_to_storage()
+		return
+
+	if _target_slot != Vector2i(-1, -1):
+		var res := fuel_handling.place_carried_into_core(_target_slot)
+		if res["ok"]:
+			slot_selected.emit(_target_slot)
+		return
+
+	if _active_interactable == reactor_visual and camera_controller != null and not camera_controller.is_core_view:
+		enter_core_analysis_view()
+
+
+func _handle_primary_click() -> void:
+	if _hovered_slot == Vector2i(-1, -1) or reactor_controller == null:
+		return
+	slot_selected.emit(_hovered_slot)
+	if reactor_visual != null and reactor_visual.core_grid != null:
+		reactor_visual.core_grid.set_selected_slot(_hovered_slot)
+
+	if fuel_handling != null and fuel_handling.is_carrying():
+		if not reactor_controller.core_state.is_slot_occupied(_hovered_slot):
+			fuel_handling.place_carried_into_core(_hovered_slot)
+
+
+func _update_active_interactable() -> void:
+	var best: Node = null
+	var best_dist := INF
+	if player != null and (camera_controller == null or not camera_controller.is_core_view):
+		var p_pos := player.global_position
+		for item in _nearby_interactables:
+			if not is_instance_valid(item) or not (item is Node3D):
+				continue
+			var d := (item as Node3D).global_position.distance_to(p_pos)
+			if d < best_dist:
+				best_dist = d
+				best = item
+
+	if best != _active_interactable:
+		if is_instance_valid(_active_interactable) and _active_interactable.has_method("set_highlighted"):
+			_active_interactable.call("set_highlighted", false)
+		_active_interactable = best
+		if is_instance_valid(_active_interactable) and _active_interactable.has_method("set_highlighted"):
+			_active_interactable.call("set_highlighted", true)
+
+
+func _update_core_slot_target() -> void:
+	_hovered_slot = _raycast_core_slot()
+	var resolved := _hovered_slot
+
+	if resolved == Vector2i(-1, -1) and _active_interactable == reactor_visual and reactor_visual != null and reactor_visual.core_grid != null and player != null:
+		var prefer_empty := fuel_handling != null and fuel_handling.is_carrying()
+		resolved = reactor_visual.core_grid.find_nearest_slot_to_world_pos(
+			player.global_position,
+			4.6,
+			prefer_empty,
+			reactor_controller.core_state if reactor_controller != null else null
+		)
+
+	_target_slot = resolved
+	if reactor_visual != null and reactor_visual.core_grid != null:
+		reactor_visual.core_grid.set_highlighted_slot(_target_slot)
+
+
+func _raycast_core_slot() -> Vector2i:
+	if camera_controller == null or reactor_visual == null:
+		return Vector2i(-1, -1)
+	if reactor_visual.current_view_mode == NuScaleReactor3D.ViewMode.NORMAL:
+		return Vector2i(-1, -1)
+	var cam := camera_controller.get_camera()
+	if cam == null:
+		return Vector2i(-1, -1)
+	var viewport := cam.get_viewport()
+	if viewport == null:
+		return Vector2i(-1, -1)
+	# Prevent 3D core slot hover/click-through when cursor is over any interactive UI control/panel
+	if viewport.gui_get_hovered_control() != null:
+		return Vector2i(-1, -1)
+	var mouse_pos := viewport.get_mouse_position()
+	var ray_origin := cam.project_ray_origin(mouse_pos)
+	var ray_end := ray_origin + cam.project_ray_normal(mouse_pos) * 50.0
+	var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collide_with_areas = true
+	query.collide_with_bodies = false
+	query.collision_mask = 8 # Layer 4: Core Grid slots
+	var hit := cam.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return Vector2i(-1, -1)
+	var collider: Object = hit.get("collider", null)
+	if collider != null and collider.has_meta("slot_coord"):
+		return collider.get_meta("slot_coord") as Vector2i
+	return Vector2i(-1, -1)
+
+
+func _update_prompt() -> void:
+	var prompt := ""
+	var in_core := camera_controller != null and camera_controller.is_core_view
+
+	if _active_interactable is ControlConsole:
+		prompt = tr("PROMPT_OPEN_CONSOLE")
+	elif _active_interactable is FuelStorageRack and reactor_controller != null:
+		var rack := _active_interactable as FuelStorageRack
+		if fuel_handling != null and fuel_handling.is_carrying():
+			var cdef := fuel_handling.get_carried_definition()
+			var cname := tr(cdef.display_name_key) if cdef != null else ""
+			prompt = tr("PROMPT_RETURN_FUEL") % [cname]
+		else:
+			var fdef := reactor_controller.fuel_inventory.get_fuel_definition(rack.fuel_type_id)
+			var fname := tr(fdef.display_name_key) if fdef != null else String(rack.fuel_type_id)
+			prompt = tr("PROMPT_PICKUP_FUEL") % [fname]
+	elif _target_slot != Vector2i(-1, -1) and reactor_controller != null and reactor_controller.core_state.topology != null:
+		var slot_label := reactor_controller.core_state.topology.get_slot_label(_target_slot)
+		var existing := reactor_controller.core_state.get_assembly_at(_target_slot)
+		if fuel_handling != null and fuel_handling.is_carrying():
+			if existing != null:
+				prompt = tr("PROMPT_SLOT_OCCUPIED") % [slot_label]
+			else:
+				var cdef := fuel_handling.get_carried_definition()
+				var cname := tr(cdef.display_name_key) if cdef != null else ""
+				prompt = tr("PROMPT_PLACE_SLOT") % [cname, slot_label]
+		elif existing != null:
+			var edef := reactor_controller.fuel_inventory.get_fuel_definition(existing.fuel_type_id)
+			var ename := tr(edef.display_name_key) if edef != null else String(existing.fuel_type_id)
+			prompt = tr("PROMPT_UNLOAD_SLOT") % [slot_label, ename]
+		elif in_core:
+			prompt = tr("PROMPT_CORE_VIEW_EXIT")
+		else:
+			prompt = "[E] 進入爐心擺放視角" if GameManager.current_locale == "zh_TW" else "[E] Enter Core Loading View"
+	elif in_core:
+		prompt = tr("PROMPT_CORE_VIEW_EXIT")
+	elif _active_interactable == reactor_visual:
+		prompt = "[E] 進入爐心擺放視角（進入後按 [Q] 退出）" if GameManager.current_locale == "zh_TW" else "[E] Enter Core Loading View (Press [Q] to exit)"
+
+	if in_core and not prompt.is_empty() and not prompt.contains("[Q]"):
+		var suffix := " | [Q] 退出爐心" if GameManager.current_locale == "zh_TW" else " | [Q] Exit Core"
+		prompt += suffix
+
+	if prompt != _last_prompt:
+		_last_prompt = prompt
+		prompt_changed.emit(prompt)
+
+
+func _on_area_entered(area: Area3D) -> void:
+	if area.has_meta("interactable_owner"):
+		var owner_node := area.get_meta("interactable_owner") as Node
+		if owner_node != null and owner_node not in _nearby_interactables:
+			_nearby_interactables.append(owner_node)
+
+
+func _on_area_exited(area: Area3D) -> void:
+	if area.has_meta("interactable_owner"):
+		var owner_node := area.get_meta("interactable_owner") as Node
+		_nearby_interactables.erase(owner_node)
